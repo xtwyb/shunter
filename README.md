@@ -29,7 +29,7 @@ It is the open-source, self-hosted answer to OpenRouter's auto-router: your keys
 ## Quick start
 
 ```bash
-git clone https://github.com/shunter-ai/shunter.git && cd shunter
+git clone https://github.com/xtwyb/shunter.git && cd shunter
 cp config.example.json config.json
 export OPENAI_API_KEY_1=sk-... DEEPSEEK_API_KEY=sk-... ANTHROPIC_API_KEY=sk-ant-...
 npm start            # node src/index.js --config config.json

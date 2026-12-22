@@ -1,0 +1,6 @@
+node_modules/
+data/
+*.log
+config.json
+docs/usage-manual.md
+docs/shunter-plan.md

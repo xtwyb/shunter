@@ -1,0 +1,19 @@
+{
+  "name": "shunter",
+  "version": "0.2.0",
+  "description": "Self-hosted AI gateway with task-aware model routing: one OpenAI/Anthropic-compatible endpoint, virtual models that pick the right provider per task",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "src/index.js",
+  "bin": {
+    "shunter": "src/index.js"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/*.test.js"
+  },
+  "keywords": ["llm", "gateway", "router", "openai", "anthropic", "failover", "proxy", "ai"],
+  "license": "MIT"
+}

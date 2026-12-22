@@ -1,0 +1,67 @@
+{
+  "listen": { "host": "127.0.0.1", "port": 8787 },
+  "auth": {
+    "clientKeys": [],
+    "adminToken": ""
+  },
+  "limits": { "maxBodyBytes": 33554432 },
+  "timeouts": { "connectMs": 60000, "bodyMs": 300000 },
+  "usage": { "enabled": true, "file": "data/usage.jsonl", "requestStreamUsage": true },
+  "sessionAffinity": { "enabled": true, "ttlMs": 1800000, "maxSessions": 5000 },
+  "probe": { "enabled": true, "onFailure": true, "intervalMs": 300000, "minIntervalMs": 20000, "concurrency": 4, "timeoutMs": 10000, "deadCooldownMs": 300000, "models": { "openai": "auto", "anthropic": "auto" } },
+  "failover": {
+    "maxAttempts": 3,
+    "baseCooldownMs": 5000,
+    "maxCooldownMs": 300000,
+    "rateLimitCooldownMs": 30000,
+    "unauthorizedCooldownMs": 900000
+  },
+  "routing": {
+    "defaultPolicy": "pinned",
+    "policies": {
+      "deepseek-chat": "economic"
+    }
+  },
+  "virtualModels": {
+    "shunter/auto": {
+      "policy": "smart",
+      "description": "best capability-per-dollar for the detected task"
+    },
+    "shunter/cheap": {
+      "policy": "economic",
+      "description": "always the cheapest live model"
+    },
+    "shunter/best": {
+      "policy": "best",
+      "description": "always the highest-scoring model"
+    }
+  },
+  "providers": [
+    {
+      "name": "openai",
+      "preset": "openai",
+      "priority": 1,
+      "keys": [
+        { "id": "openai-1", "token": "${OPENAI_API_KEY_1}" },
+        { "id": "openai-2", "token": "${OPENAI_API_KEY_2}", "priority": 2 }
+      ]
+    },
+    {
+      "name": "deepseek",
+      "preset": "deepseek",
+      "keys": [{ "id": "deepseek-1", "token": "${DEEPSEEK_API_KEY}" }]
+    },
+    {
+      "name": "anthropic",
+      "preset": "anthropic",
+      "keys": [{ "id": "anthropic-1", "token": "${ANTHROPIC_API_KEY}" }]
+    },
+    {
+      "name": "ollama",
+      "preset": "ollama",
+      "authStyle": "none",
+      "models": { "llama-local": "llama3.1:8b" },
+      "keys": [{ "id": "ollama-1", "token": "not-needed" }]
+    }
+  ]
+}

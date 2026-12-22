@@ -1,0 +1,160 @@
+# Shunter
+
+**自托管的 AI 网关：根据每个请求的任务内容，自动分配合适的供应商与模型。**
+
+[English](./README.md) | [简体中文](./README.zh-CN.md)
+
+---
+
+Shunter 在你所有的 LLM 前面暴露**一个 OpenAI / Anthropic 兼容端点**——OpenAI、Anthropic、DeepSeek、通义千问等 30+ 云端供应商，以及 Ollama / vLLM 等本地运行时。客户端只需请求**虚拟模型**（如 `shunter/auto`），Shunter 会分析请求中的任务特征，为*这一次请求*挑选最便宜 / 最智能 / 最强的可用后端；某个 Key 失效时自动切换到下一个。
+
+它是 OpenRouter auto-router 的开源、自托管答案：你的 Key、你的数据、你的控制权，零锁定。
+
+## 为什么选 Shunter
+
+| | Shunter | LiteLLM / New API | OpenRouter |
+| --- | --- | --- | --- |
+| 任务感知路由（逐请求） | ✅ 内置分析器 + 策略 | ⚠️ 仅手动 / fallback | ✅ 但仅云端 |
+| 虚拟模型（`shunter/auto`） | ✅ | ❌ | ✅ |
+| 随处部署（自托管、单 Node 进程、零依赖） | ✅ | ⚠️ 笨重 | ❌ SaaS |
+| Key 故障切换 + 健康探测 + 会话亲和 | ✅ | 部分 | ✅ |
+| 双向协议转换（OpenAI ⇄ Anthropic，含 SSE 流） | ✅ | 部分 | ✅ |
+| 供应商接入即**纯数据预设**（新增一条 = 改一个数据文件） | ✅ 42 个预设 | 每家要写代码 | n/a |
+| 按供应商/模型/Key 的用量统计 | ✅ 内置面板 | ✅ | ✅ |
+
+## 快速开始
+
+```bash
+git clone https://github.com/shunter-ai/shunter.git && cd shunter
+cp config.example.json config.json
+export OPENAI_API_KEY_1=sk-... DEEPSEEK_API_KEY=sk-... ANTHROPIC_API_KEY=sk-ant-...
+npm start            # node src/index.js --config config.json
+```
+
+任意 OpenAI 兼容客户端指向 `http://127.0.0.1:8787/v1`：
+
+```bash
+curl http://127.0.0.1:8787/v1/chat/completions \
+  -H 'content-type: application/json' \
+  -d '{"model":"shunter/auto","messages":[{"role":"user","content":"重构这个函数"}]}'
+```
+
+响应头会告诉你 Shunter 做了什么决定：
+
+```
+x-shunter-policy: smart                       ← 生效的路由策略
+x-shunter-routed-to: deepseek/deepseek-chat    ← 供应商/上游模型
+x-shunter-provider: deepseek
+x-shunter-key: deepseek-1
+```
+
+## 路由策略
+
+每个请求由四种可配置策略之一裁决：
+
+| 策略 | 含义 |
+| --- | --- |
+| `pinned` | 客户端指定了具体别名——网关按该模型服务（含故障切换）。默认。 |
+| `economic` | 按混合输入+输出 $/M 选最便宜的存活候选。 |
+| `smart` | 按*识别出的任务*选**性价比最高**的候选——招牌策略。 |
+| `best` | 综合基准分最高者，不计成本。 |
+
+可全局默认、按别名、或按虚拟模型指定：
+
+```json
+{
+  "routing": {
+    "defaultPolicy": "pinned",
+    "policies": { "my-alias": "economic" }
+  },
+  "virtualModels": {
+    "shunter/auto":  { "policy": "smart"    },
+    "shunter/cheap": { "policy": "economic" },
+    "shunter/best":  { "policy": "best"     }
+  }
+}
+```
+
+## 任务感知路由如何工作
+
+`smart` 从不瞎猜。轻量分析器从请求体提取任务信号——`code`（代码）、`math`（数学）、`reasoning`（推理）、`longform`（长文）、`vision`（视觉）——然后为每个存活候选打分：
+
+```
+score = Σ (能力[信号] × 权重[信号]) / 混合_$每百万
+```
+
+能力与价格以内置数据表随包发布（可用 `capabilityTable` / `benchmarkTable` / 供应商级 `cost` 覆盖），于是数学密集的提问会落到 DeepSeek-R1 一类的推理模型，闲聊会落到便宜的 4o-mini 档位，重构需求则优先强代码模型——全自动、全透明、逐请求生效。可在管理台 **Routing 预览** 里先试后用。
+
+## 供应商预设——零代码全覆盖
+
+供应商是**数据，不是代码**。[`src/data/providers.js`](./src/data/providers.js) 中每个条目只声明 `baseUrl`、鉴权风格与默认模型别名；配置里引用即可：
+
+```json
+{ "name": "deepseek", "preset": "deepseek", "keys": [{ "token": "${DEEPSEEK_API_KEY}" }] }
+```
+
+内置 42 个预设：
+
+- **国际：** OpenAI、Anthropic、Mistral、xAI、Perplexity、NVIDIA、Gemini（OpenAI 兼容）
+- **云端/聚合：** Cerebras、SambaNova、OpenRouter、Groq、Together、Fireworks、DeepInfra、Hyperbolic、Novita、Nebius、OVH
+- **国内：** DeepSeek、Moonshot（Kimi）、智谱（GLM）、通义/DashScope（含国际版）、豆包、混元、千帆、讯飞星火、MiniMax、阶跃、SiliconFlow
+- **本地运行时：** Ollama、vLLM、LM Studio、llama.cpp、SGLang、TGI、LocalAI、Jan、GPT4All
+
+没有预设的任意 OpenAI 兼容端点同样可用——`protocol`、`baseUrl`、`models`、`keys` 四个字段即可。新增预设是纯数据 PR，CI 快照测试自动校验 URL 拼接与鉴权头。
+
+## 一个端点，两种协议
+
+- **OpenAI 协议：** `/v1/chat/completions`、`/v1/completions`、`/v1/embeddings`
+- **Anthropic 协议：** `/v1/messages`、`/v1/messages/count_tokens`
+- 聊天端点可由**任意协议**的供应商服务——OpenAI 客户端可以打到只有 Anthropic 协议的上游，反之亦然；请求体、响应体、SSE 流、错误格式全量互译。本地 Ollama 兜底时 Claude Code 也照常工作。
+- `/v1/models` 同时列出你的别名与虚拟模型。
+
+## 可靠性，开箱即用
+
+- **Key 池故障切换：** 5xx / 429 / 401 / 网络错误即刻切到下一个 Key，指数退避冷却，尊重 `Retry-After`。
+- **主动健康探测：** 请求失败与后台巡检会按各自原生协议探测每个 Key；失效 Key 自动冷却、自动恢复。
+- **会话亲和：** 进行中的会话固定在相同供应商/模型/Key 上，上下文与格式不会中途跳变。
+- **负载均衡：** 新会话选负载最轻的 Key（在途请求 → 近 60s 速率 → 最久未用），支持主备 Key 优先级分层。
+- **Token 用量统计：** 按供应商/模型/Key、输入/输出分开计量，JSONL 持久化，面板与 `/admin/stats` 可查。
+
+## 管理台与管理 API
+
+内置深色管理台位于 `/dashboard`：
+
+- **Overview** —— 用量时序、分维度统计、Key 健康面板
+- **Providers** —— 从预设注册表添加/编辑供应商，读取时 Key 掩码、原子写回配置文件（无需重启）
+- **Routing** —— 任务感知路由预览
+
+无界面场景用 `GET /admin/config`、`POST /admin/providers`、`DELETE /admin/providers/:name`、`POST /admin/routing/preview`、`POST /admin/reload`、`GET /admin/stats`，用 `auth.adminToken` 保护。
+
+## 配置
+
+配置是单个 JSON 文件（`SHUNTER_CONFIG` 或 `--config`），支持 `${ENV_VAR}` / `${ENV_VAR:-默认值}` 展开，密钥不落盘。要点：
+
+| 字段 | 用途 |
+| --- | --- |
+| `listen` | 监听地址（默认 `127.0.0.1:8787`） |
+| `auth.clientKeys` | 网关客户端鉴权（OpenAI `Authorization` / Anthropic `x-api-key`） |
+| `auth.adminToken` | 保护 `/admin/*` |
+| `providers[].preset` | 继承预设注册表条目，可随意覆盖 `models`、`baseUrl`、`headers`、`query`、`cost`、`authStyle` |
+| `providers[].models` | 别名 → 上游模型映射（`"*": "*"` = 原样透传） |
+| `providers[].urlModel` | 模型放 URL 的端点：`.../models/{model}/invoke` |
+| `virtualModels` | 虚拟别名 + 按模型策略 |
+| `routing` | 默认策略 + 按别名策略 |
+| `failover` / `probe` / `sessionAffinity` / `usage` | 可靠性与可观测性参数（默认即合理） |
+
+完整示例：[`config.example.json`](./config.example.json)。
+
+## 参与贡献
+
+- **加供应商：** 改 [`src/data/providers.js`](./src/data/providers.js)——几行数据，零路由逻辑。CI 预设快照测试自动校验每个条目的 URL 拼接与鉴权头。
+- **加模型价格/基准：** 扩展 [`src/data/pricing.js`](./src/data/pricing.js) / [`src/data/benchmarks.js`](./src/data/benchmarks.js)。
+- **改进路由器：** 分析器与策略位于 [`src/analyzer.js`](./src/analyzer.js) 与 [`src/strategy/`](./src/strategy/)——纯函数、全单测、易于推理。
+
+```bash
+npm test    # 86 个测试，node --test，零外部 dev 依赖
+```
+
+## 许可证
+
+[MIT](./LICENSE)

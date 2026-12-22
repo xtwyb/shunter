@@ -1,0 +1,853 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>shunter · admin</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161d26;
+    --panel-2: #1b2430;
+    --border: #26303c;
+    --text: #e6edf3;
+    --muted: #8b98a5;
+    --accent: #58a6ff;
+    --in: #4f8cff;
+    --out: #2fb98f;
+    --danger: #f47067;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.5 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 14px 24px; border-bottom: 1px solid var(--border);
+    background: rgba(22, 29, 38, .9); position: sticky; top: 0; backdrop-filter: blur(8px); z-index: 10;
+  }
+  .brand { font-size: 17px; font-weight: 650; display: flex; align-items: center; gap: 10px; }
+  .brand .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--out); box-shadow: 0 0 10px var(--out); }
+  .brand .sub { font-weight: 400; font-size: 13px; color: var(--muted); }
+  .auth { display: flex; gap: 8px; align-items: center; }
+  input, select, textarea, button {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 7px 10px; font-size: 13px; outline: none;
+  }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); color: #08111c; border-color: var(--accent); font-weight: 600; }
+  button.danger { color: #ffb4ae; border-color: rgba(244, 112, 103, .5); }
+  button:disabled { opacity: .5; cursor: default; }
+  #adminToken { width: 260px; }
+  nav { display: flex; gap: 4px; padding: 12px 24px 0; }
+  nav button { background: none; border: none; color: var(--muted); font-size: 14px; padding: 8px 12px; border-radius: 8px 8px 0 0; }
+  nav button.active { color: var(--text); background: var(--panel); border: 1px solid var(--border); border-bottom-color: var(--panel); }
+  main { padding: 16px 24px 48px; max-width: 1280px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+  .toolbar label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+  .hidden { display: none !important; }
+  .error { border: 1px solid rgba(244, 112, 103, .5); background: rgba(244, 112, 103, .1); color: #ffb4ae; border-radius: 10px; padding: 10px 14px; }
+  .ok { border: 1px solid rgba(47, 185, 143, .5); background: rgba(47, 185, 143, .08); color: #7ee3c3; border-radius: 10px; padding: 10px 14px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
+  .card .label { color: var(--muted); font-size: 13px; }
+  .card .value { font-size: 30px; font-weight: 650; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .card .hint { color: var(--muted); font-size: 12px; margin-top: 4px; min-height: 16px; }
+  .card.input .value { color: var(--in); }
+  .card.output .value { color: var(--out); }
+  .card.cache .value { color: #d2a8ff; }
+  .panel-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
+  h2 { font-size: 15px; margin: 0; font-weight: 600; }
+  h3 { font-size: 14px; margin: 0 0 8px; font-weight: 600; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .legend { margin-left: auto; display: flex; gap: 14px; color: var(--muted); font-size: 12px; align-items: center; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; }
+  .legend i.in { background: var(--in); }
+  .legend i.out { background: var(--out); }
+  .chart { min-height: 190px; }
+  .bars { display: flex; align-items: flex-start; gap: 3px; height: 200px; overflow-x: auto; padding-top: 12px; }
+  .bar-col { position: relative; flex: 1 0 auto; width: 12px; max-width: 56px; }
+  .bar { height: 150px; display: flex; flex-direction: column-reverse; border-radius: 4px; overflow: hidden; background: rgba(255, 255, 255, .03); }
+  .bar .seg { width: 100%; min-height: 0; }
+  .bar .seg.in { background: var(--in); }
+  .bar .seg.out { background: var(--out); opacity: .9; }
+  .bar-col:hover .bar { outline: 1px solid var(--accent); }
+  .bar-label { position: absolute; top: 160px; left: 50%; transform: translateX(-50%); font-size: 10px; color: var(--muted); white-space: nowrap; }
+  .empty { color: var(--muted); padding: 24px 0; text-align: center; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
+  .grid h2 { margin-bottom: 10px; }
+  .tbl { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .tbl th, .tbl td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); font-size: 13px; }
+  .tbl th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  .tbl tr:last-child td { border-bottom: none; }
+  .tbl td.num, .tbl th.num { text-align: right; }
+  .pill { display: inline-block; border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px; font-size: 11px; color: var(--muted); }
+  .pill.cat { color: var(--accent); border-color: rgba(88, 166, 255, .4); }
+  form.stack { display: flex; flex-direction: column; gap: 10px; }
+  form.stack .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  form.stack .row > * { flex: 0 0 auto; }
+  form.stack input, form.stack select { min-width: 140px; }
+  textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 12px; resize: vertical; }
+  code { background: var(--panel-2); border-radius: 5px; padding: 1px 5px; font-size: 12px; }
+  .kv { display: grid; grid-template-columns: 150px 1fr; gap: 4px 10px; font-size: 13px; }
+  .kv .k { color: var(--muted); }
+  @media (max-width: 720px) {
+    header { flex-direction: column; align-items: stretch; }
+    #adminToken { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="dot"></span>shunter<span class="sub">LLM gateway admin</span></div>
+  <div class="auth">
+    <input id="adminToken" type="password" placeholder="admin token (auth.adminToken, empty if unset)" autocomplete="off">
+    <button id="refresh" class="primary">Refresh</button>
+  </div>
+</header>
+<nav>
+  <button data-tab="overview" class="active">Overview</button>
+  <button data-tab="providers">Providers</button>
+  <button data-tab="routing">Routing</button>
+</nav>
+<main>
+  <div id="error" class="error hidden"></div>
+  <div id="ok" class="ok hidden"></div>
+
+  <!-- ============ overview ============ -->
+  <section id="tab-overview">
+    <section class="toolbar panel">
+      <label>Range
+        <select id="preset">
+          <option value="1h">last hour</option>
+          <option value="6h">last 6 hours</option>
+          <option value="24h" selected>last 24 hours</option>
+          <option value="7d">last 7 days</option>
+          <option value="30d">last 30 days</option>
+          <option value="custom">custom</option>
+        </select>
+      </label>
+      <span id="customRange" class="hidden" style="display:flex; gap:8px; align-items:center; color:var(--muted);">
+        <input type="datetime-local" id="fromInput"> – <input type="datetime-local" id="toInput">
+      </span>
+      <label>Bucket
+        <select id="bucket">
+          <option value="auto" selected>auto</option>
+          <option value="minute">minute</option>
+          <option value="hour">hour</option>
+          <option value="day">day</option>
+        </select>
+      </label>
+      <label>Provider <select id="provider"><option value="">all</option></select></label>
+      <label>Model <input id="model" list="modelOptions" placeholder="all" style="min-width:140px;"></label>
+      <datalist id="modelOptions"></datalist>
+      <label>Key <select id="key"><option value="">all</option></select></label>
+      <label style="margin-left:auto;"><input type="checkbox" id="autoRefresh"> auto refresh (30s)</label>
+    </section>
+
+    <section class="cards">
+      <div class="card"><div class="label">Requests</div><div class="value" id="cRequests">–</div><div class="hint" id="cMissing"></div></div>
+      <div class="card input"><div class="label">Input tokens</div><div class="value" id="cInput">–</div></div>
+      <div class="card output"><div class="label">Output tokens</div><div class="value" id="cOutput">–</div></div>
+      <div class="card cache"><div class="label">Cache-hit tokens</div><div class="value" id="cCached">–</div><div class="hint" id="cHitRate"></div></div>
+      <div class="card"><div class="label">Total tokens</div><div class="value" id="cTotal">–</div></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Over time</h2>
+        <span id="rangeLabel" class="muted"></span>
+        <span class="legend"><span><i class="in"></i>input</span><span><i class="out"></i>output</span></span>
+      </div>
+      <div id="chart" class="chart"><div class="empty">loading…</div></div>
+    </section>
+
+    <section class="grid">
+      <div class="panel"><h2>By provider</h2><div id="byProvider"><div class="empty">loading…</div></div></div>
+      <div class="panel"><h2>By model</h2><div id="byModel"><div class="empty">loading…</div></div></div>
+      <div class="panel"><h2>By key</h2><div id="byKey"><div class="empty">loading…</div></div></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Key state</h2>
+        <span class="muted">state / cooldown / in-flight from /admin/stats · accumulated usage from /admin/usage · balance only for DeepSeek</span>
+      </div>
+      <div id="keyStatus"><div class="empty">loading…</div></div>
+    </section>
+  </section>
+
+  <!-- ============ providers ============ -->
+  <section id="tab-providers" class="hidden">
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Providers</h2>
+        <span class="muted">stored in the config file · tokens are masked and never leave the server</span>
+      </div>
+      <div id="providerList"><div class="empty">loading…</div></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2 id="providerFormTitle">Add provider</h2>
+        <span class="muted">pick a preset to prefill, or start from scratch · submit writes the config file and hot-reloads the gateway</span>
+      </div>
+      <form id="providerForm" class="stack">
+        <div class="row">
+          <label>Preset
+            <select id="fPreset"><option value="">— none / manual —</option></select>
+          </label>
+          <label>Name <input id="fName" placeholder="my-openai" required style="min-width:180px;"></label>
+          <label>Protocol
+            <select id="fProtocol">
+              <option value="openai">openai</option>
+              <option value="anthropic">anthropic</option>
+            </select>
+          </label>
+          <label>Priority <input id="fPriority" type="number" value="1" min="0" step="1" style="width:80px;"></label>
+        </div>
+        <label class="row">Base URL <input id="fBaseUrl" placeholder="https://api.example.com/v1" style="flex:1; min-width:320px;"></label>
+        <div class="row">
+          <label>Auth style
+            <select id="fAuthStyle">
+              <option value="bearer">Bearer token (default)</option>
+              <option value="x-api-key">x-api-key header</option>
+              <option value="api-key">api-key header</option>
+              <option value="x-goog-api-key">x-goog-api-key header</option>
+              <option value="none">no auth header</option>
+            </select>
+          </label>
+          <label class="muted">Use <code>${ENV_VAR}</code> in the token field to reference an environment variable instead of storing a secret.</label>
+        </div>
+        <label>API keys <span class="muted">(one per line, <code>id = token</code> optional, e.g. <code>sk-main</code> or <code>backup = ${MY_KEY}</code>)</span>
+          <textarea id="fKeys" rows="3" placeholder="sk-..."></textarea>
+        </label>
+        <label>Model aliases <span class="muted">(one per line, <code>alias = upstream</code>; <code>* = default-model</code> as fallback)</span>
+          <textarea id="fModels" rows="4" placeholder="gpt-4o = gpt-4o&#10;* = gpt-4o-mini"></textarea>
+        </label>
+        <div class="row">
+          <button type="submit" class="primary" id="fSubmit">Save provider</button>
+          <button type="button" id="fReset">Clear form</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Virtual models</h2>
+        <span class="muted">stable aliases the gateway routes to the best-fit real model per request</span>
+      </div>
+      <div id="vmodelList"><div class="empty">loading…</div></div>
+      <p class="muted">Configure virtual models and routing policies in the config file (see README), or via the Routing tab preview.</p>
+    </section>
+  </section>
+
+  <!-- ============ routing ============ -->
+  <section id="tab-routing" class="hidden">
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Routing preview</h2>
+        <span class="muted">see exactly how shunter would route a request, with per-candidate scores</span>
+      </div>
+      <form id="previewForm" class="stack">
+        <div class="row">
+          <label>Model <input id="pModel" placeholder="shunter/smart or a concrete alias" required style="min-width:220px;"></label>
+          <label>Protocol
+            <select id="pProtocol"><option value="openai">openai</option><option value="anthropic">anthropic</option></select>
+          </label>
+          <label>Policy
+            <select id="pPolicy">
+              <option value="">config default</option>
+              <option value="pinned">pinned (operator priority)</option>
+              <option value="economic">economic (cheapest)</option>
+              <option value="smart">smart (capability per dollar)</option>
+              <option value="best">best (top benchmark)</option>
+            </select>
+          </label>
+        </div>
+        <label>Sample prompt <span class="muted">(optional; feeds the task analyzer — try pasting code or a math question)</span>
+          <textarea id="pPrompt" rows="4" placeholder="Write a function that..."></textarea>
+        </label>
+        <div class="row"><button type="submit" class="primary">Preview routing</button></div>
+      </form>
+      <div id="previewResult"></div>
+    </section>
+  </section>
+</main>
+<script>
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const fmt = (n) => (n || 0).toLocaleString('en-US');
+  const state = {
+    token: localStorage.getItem('shunter-admin-token') || '',
+    loading: false,
+    timer: null,
+    lastStats: null,
+    usageByKey: {},
+    raw: null,
+    presets: []
+  };
+
+  function headers() {
+    return state.token ? { 'x-admin-token': state.token } : {};
+  }
+
+  function showError(message) {
+    const el = $('error');
+    el.textContent = message || '';
+    el.classList.toggle('hidden', !message);
+  }
+  function showOk(message) {
+    const el = $('ok');
+    el.textContent = message || '';
+    el.classList.toggle('hidden', !message);
+    if (message) setTimeout(() => el.classList.add('hidden'), 4000);
+  }
+
+  async function api(path, opts = {}) {
+    const resp = await fetch(path, {
+      headers: { ...headers(), ...(opts.body ? { 'content-type': 'application/json' } : {}) },
+      method: opts.method || 'GET',
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+      cache: 'no-store'
+    });
+    if (resp.status === 401) throw new Error('Admin token required: set auth.adminToken in config.json and enter it top-right.');
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+    return data;
+  }
+
+  // ---------- tabs ----------
+  for (const button of document.querySelectorAll('nav button')) {
+    button.addEventListener('click', () => {
+      for (const b of document.querySelectorAll('nav button')) b.classList.toggle('active', b === button);
+      for (const tab of document.querySelectorAll('main > section[id], section[id^="tab-"]')) {
+        if (tab.id.startsWith('tab-')) tab.classList.toggle('hidden', tab.id !== button.dataset.tab);
+      }
+      if (button.dataset.tab === 'providers') loadProviders();
+    });
+  }
+
+  // ---------- overview ----------
+  function presetRange() {
+    const preset = $('preset').value;
+    const now = Date.now();
+    if (preset === 'custom') {
+      const fromValue = $('fromInput').value;
+      const toValue = $('toInput').value;
+      return {
+        from: fromValue ? new Date(fromValue).getTime() : now - 86400000,
+        to: toValue ? new Date(toValue).getTime() : now
+      };
+    }
+    const spans = { '1h': 3600000, '6h': 21600000, '24h': 86400000, '7d': 604800000, '30d': 2592000000 };
+    const span = spans[preset] || 86400000;
+    return { from: now - span, to: now };
+  }
+
+  function pickBucket(fromMs, toMs) {
+    const span = toMs - fromMs;
+    if (span <= 21600000) return 'minute';
+    if (span <= 604800000) return 'hour';
+    return 'day';
+  }
+
+  function bucketLabel(startIso, bucket) {
+    const d = new Date(startIso);
+    if (bucket === 'day') return d.toLocaleDateString();
+    return d.toLocaleString([], { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function fillSelect(id, values, allLabel) {
+    const el = $(id);
+    const previous = el.value;
+    el.innerHTML = '';
+    const all = document.createElement('option');
+    all.value = '';
+    all.textContent = allLabel;
+    el.appendChild(all);
+    for (const value of values) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = value;
+      el.appendChild(option);
+    }
+    if ([...el.options].some((option) => option.value === previous)) el.value = previous;
+  }
+
+  async function loadStats() {
+    const stats = await api('/admin/stats');
+    const providers = [...new Set(stats.keys.map((k) => k.provider))].sort();
+    const keys = stats.keys.map((k) => k.id).sort();
+    fillSelect('provider', providers, 'all providers');
+    fillSelect('key', keys, 'all keys');
+    const tokens = stats.tokens || {};
+    $('keyStatus').title = '';
+    state.lastStats = stats;
+    renderKeyStatus();
+  }
+
+  function quotaState(k) {
+    const msg = (k.lastError && k.lastError.message) || '';
+    if (/exhausted|insufficient_quota/i.test(msg)) return 'quota exhausted';
+    if (k.lastError && k.lastError.kind === 'unauthorized') return 'unauthorized';
+    if (k.state === 'cooldown') return 'cooling down';
+    return 'ready';
+  }
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function renderKeyStatus() {
+    const host = $('keyStatus');
+    if (!state.lastStats) return;
+    host.innerHTML = '';
+    const keys = state.lastStats.keys || [];
+    if (!keys.length) {
+      host.appendChild(el('div', 'empty', 'no keys'));
+      return;
+    }
+    const table = el('table', 'tbl');
+    const thead = el('thead');
+    const headRow = el('tr');
+    ['Key', 'Provider', 'Prio', 'State', 'Probe', 'Cooldown', 'In-flight', 'Recent 60s', 'Balance', 'Total tokens', 'Cache hits'].forEach((label, index) => {
+      headRow.appendChild(el('th', index <= 2 ? null : 'num', label));
+    });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    const tbody = el('tbody');
+    for (const k of keys) {
+      const usage = state.usageByKey[k.id] || {};
+      const quota = quotaState(k);
+      const tr = el('tr');
+      tr.appendChild(el('td', null, k.id));
+      tr.appendChild(el('td', null, k.provider));
+      tr.appendChild(el('td', 'num', String(k.priority)));
+      const stateCell = el('td', null, quota);
+      if (k.lastError) stateCell.title = k.lastError.kind + ': ' + k.lastError.message;
+      tr.appendChild(stateCell);
+      const probeCell = el('td', 'num', k.probe ? (k.probe.live ? 'live' : 'dead') : '—');
+      if (k.probe) probeCell.title = 'model=' + k.probe.model + ' status=' + k.probe.status + ' at=' + new Date(k.probe.at).toLocaleString();
+      tr.appendChild(probeCell);
+      tr.appendChild(el('td', 'num', k.cooldownRemainingMs > 0 ? Math.ceil(k.cooldownRemainingMs / 1000) + 's' : '—'));
+      tr.appendChild(el('td', 'num', fmt(k.inFlight)));
+      tr.appendChild(el('td', 'num', fmt(k.recentRequests)));
+      tr.appendChild(el('td', 'num', k.balance ? k.balance : (quota === 'quota exhausted' ? '0' : '—')));
+      tr.appendChild(el('td', 'num', fmt(usage.totalTokens)));
+      tr.appendChild(el('td', 'num', fmt(usage.cachedInputTokens)));
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    host.appendChild(table);
+  }
+
+  async function loadUsage() {
+    if (state.loading) return;
+    state.loading = true;
+    try {
+      showError('');
+      const range = presetRange();
+      if (!(range.to > range.from)) throw new Error('Invalid range: end must be after start');
+      const bucketSelect = $('bucket').value;
+      const bucket = bucketSelect === 'auto' ? pickBucket(range.from, range.to) : bucketSelect;
+      const params = new URLSearchParams({ from: String(range.from), to: String(range.to), bucket });
+      for (const field of ['provider', 'model', 'key']) {
+        const value = $(field).value.trim();
+        if (value) params.set(field, value);
+      }
+      const data = await api('/admin/usage?' + params.toString());
+      render(data);
+    } catch (err) {
+      showError(err.message);
+    } finally {
+      state.loading = false;
+    }
+  }
+
+  function render(data) {
+    const summary = data.summary || {};
+    $('cRequests').textContent = fmt(summary.requests);
+    $('cMissing').textContent = summary.usageMissingRequests ? fmt(summary.usageMissingRequests) + ' requests missing usage' : 'all requests report usage';
+    $('cInput').textContent = fmt(summary.inputTokens);
+    $('cOutput').textContent = fmt(summary.outputTokens);
+    $('cCached').textContent = fmt(summary.cachedInputTokens);
+    $('cHitRate').textContent = 'hit rate ' + ((summary.cacheHitRate || 0) * 100).toFixed(1) + '%';
+    $('cTotal').textContent = fmt(summary.totalTokens);
+    $('rangeLabel').textContent =
+      new Date(data.range.from).toLocaleString() + ' – ' + new Date(data.range.to).toLocaleString() +
+      ' · by ' + data.range.bucket;
+    if (data.enabled === false) showError('Usage tracking is disabled (usage.enabled = false in config.json).');
+    renderChart(data.buckets || [], data.range.bucket);
+    renderTable('byProvider', data.byProvider || [], 'provider', 'Provider');
+    renderTable('byModel', data.byModel || [], 'model', 'Model');
+    renderTable('byKey', data.byKey || [], 'key', 'Key');
+    const options = $('modelOptions');
+    options.innerHTML = '';
+    for (const row of data.byModel || []) {
+      const option = document.createElement('option');
+      option.value = row.model;
+      options.appendChild(option);
+    }
+    state.usageByKey = Object.fromEntries((data.byKey || []).map((r) => [r.key, r]));
+    renderKeyStatus();
+  }
+
+  function renderChart(buckets, bucket) {
+    const chart = $('chart');
+    chart.innerHTML = '';
+    if (!buckets.length) {
+      chart.appendChild(el('div', 'empty', 'no data in the selected range'));
+      return;
+    }
+    const max = Math.max(1, ...buckets.map((b) => b.totalTokens || 0));
+    const wrap = el('div', 'bars');
+    const labelEvery = Math.max(1, Math.ceil(buckets.length / 10));
+    buckets.forEach((bucketData, index) => {
+      const col = el('div', 'bar-col');
+      const bar = el('div', 'bar');
+      const segIn = el('div', 'seg in');
+      const segOut = el('div', 'seg out');
+      segIn.style.height = ((bucketData.inputTokens || 0) / max) * 100 + '%';
+      segOut.style.height = ((bucketData.outputTokens || 0) / max) * 100 + '%';
+      bar.appendChild(segIn);
+      bar.appendChild(segOut);
+      bar.title =
+        bucketLabel(bucketData.start, bucket) + '\n' +
+        'requests ' + fmt(bucketData.requests) + '\n' +
+        'input ' + fmt(bucketData.inputTokens) + ' · output ' + fmt(bucketData.outputTokens) + '\n' +
+        'total ' + fmt(bucketData.totalTokens);
+      col.appendChild(bar);
+      if (index % labelEvery === 0) col.appendChild(el('div', 'bar-label', bucketLabel(bucketData.start, bucket)));
+      wrap.appendChild(col);
+    });
+    chart.appendChild(wrap);
+  }
+
+  function renderTable(id, rows, nameKey, nameLabel) {
+    const host = $(id);
+    host.innerHTML = '';
+    if (!rows.length) {
+      host.appendChild(el('div', 'empty', 'no data'));
+      return;
+    }
+    const table = el('table', 'tbl');
+    const thead = el('thead');
+    const headRow = el('tr');
+    [nameLabel, 'Requests', 'Input', 'Output', 'Cache hits', 'Total'].forEach((label, index) => {
+      headRow.appendChild(el('th', index === 0 ? null : 'num', label));
+    });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    const tbody = el('tbody');
+    for (const row of rows) {
+      const tr = el('tr');
+      tr.appendChild(el('td', null, row[nameKey]));
+      [row.requests, row.inputTokens, row.outputTokens, row.cachedInputTokens, row.totalTokens].forEach((value) => {
+        tr.appendChild(el('td', 'num', fmt(value)));
+      });
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    host.appendChild(table);
+  }
+
+  // ---------- providers ----------
+  async function loadProviders() {
+    try {
+      showError('');
+      const data = await api('/admin/config');
+      state.raw = data.raw;
+      state.presets = data.presets || [];
+      const presetSelect = $('fPreset');
+      presetSelect.innerHTML = '<option value="">— none / manual —</option>';
+      for (const preset of state.presets) {
+        const option = document.createElement('option');
+        option.value = preset.name;
+        option.textContent = preset.name + (preset.category ? ' (' + preset.category + ')' : '');
+        presetSelect.appendChild(option);
+      }
+      renderProviderList(data.raw.providers || []);
+      renderVmodelList(data.virtualModels || []);
+    } catch (err) {
+      showError(err.message);
+      $('providerList').innerHTML = '';
+      $('providerList').appendChild(el('div', 'empty', 'config management requires starting with a config file (SHUNTER_CONFIG)'));
+    }
+  }
+
+  function renderProviderList(providers) {
+    const host = $('providerList');
+    host.innerHTML = '';
+    if (!providers.length) {
+      host.appendChild(el('div', 'empty', 'no providers configured'));
+      return;
+    }
+    const table = el('table', 'tbl');
+    const thead = el('thead');
+    const headRow = el('tr');
+    ['Provider', 'Preset', 'Protocol', 'Base URL', 'Keys', 'Models', 'Auth', ''].forEach((label) => {
+      headRow.appendChild(el('th', null, label));
+    });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    const tbody = el('tbody');
+    for (const p of providers) {
+      const tr = el('tr');
+      tr.appendChild(el('td', null, p.name));
+      tr.appendChild(el('td', null, p.preset || '—'));
+      tr.appendChild(el('td', null, p.protocol || '—'));
+      tr.appendChild(el('td', null, (p.baseUrl || '').replace(/^https?:\/\//, '')));
+      tr.appendChild(el('td', 'num', String((p.keys || []).length)));
+      const modelsCell = el('td');
+      const aliases = Object.keys(p.models || {}).filter((m) => m !== '*');
+      modelsCell.title = aliases.join('\n') || (p.models && p.models['*'] ? '* → ' + p.models['*'] : '');
+      modelsCell.textContent = aliases.length ? (aliases.slice(0, 3).join(', ') + (aliases.length > 3 ? ' +' + (aliases.length - 3) : '')) : (p.models ? '*' : 'preset');
+      tr.appendChild(modelsCell);
+      tr.appendChild(el('td', null, p.authStyle || (p.auth && p.auth.header) || 'bearer'));
+      const actions = el('td');
+      const editButton = el('button', null, 'Edit');
+      editButton.addEventListener('click', () => fillProviderForm(p));
+      const deleteButton = el('button', 'danger', 'Delete');
+      deleteButton.style.marginLeft = '8px';
+      deleteButton.addEventListener('click', () => deleteProvider(p.name));
+      actions.appendChild(editButton);
+      actions.appendChild(deleteButton);
+      tr.appendChild(actions);
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    host.appendChild(table);
+  }
+
+  function renderVmodelList(vmodels) {
+    const host = $('vmodelList');
+    host.innerHTML = '';
+    if (!vmodels.length) {
+      host.appendChild(el('div', 'empty', 'no virtual models configured — add "virtualModels" to config.json (see README)'));
+      return;
+    }
+    const table = el('table', 'tbl');
+    const thead = el('thead');
+    const headRow = el('tr');
+    ['Alias', 'Policy', 'Providers', 'Models', 'Description'].forEach((label) => headRow.appendChild(el('th', null, label)));
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    const tbody = el('tbody');
+    for (const v of vmodels) {
+      const tr = el('tr');
+      tr.appendChild(el('td', null, v.alias));
+      tr.appendChild(el('td', null, v.policy || 'routing.defaultPolicy'));
+      tr.appendChild(el('td', null, v.providers ? v.providers.join(', ') : 'all'));
+      tr.appendChild(el('td', null, v.models ? v.models.join(', ') : 'all'));
+      tr.appendChild(el('td', null, v.description || ''));
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    host.appendChild(table);
+  }
+
+  function fillProviderForm(p) {
+    $('providerFormTitle').textContent = 'Edit provider: ' + p.name;
+    $('fPreset').value = p.preset || '';
+    $('fName').value = p.name || '';
+    $('fProtocol').value = p.protocol || 'openai';
+    $('fPriority').value = p.priority ?? 1;
+    $('fBaseUrl').value = p.baseUrl || '';
+    $('fAuthStyle').value = p.authStyle || 'bearer';
+    $('fKeys').value = (p.keys || []).map((k) => (k.id ? k.id + ' = ' : '') + (k.token || '')).join('\n');
+    $('fModels').value = Object.entries(p.models || {})
+      .map(([alias, upstream]) => alias + ' = ' + upstream)
+      .join('\n');
+    $('fSubmit').textContent = 'Update provider';
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function parseKeyLines(text) {
+    return text.split('\n').map((line) => line.trim()).filter(Boolean).map((line, i) => {
+      const eq = line.indexOf('=');
+      if (eq > 0 && !line.startsWith('$')) {
+        const id = line.slice(0, eq).trim();
+        const token = line.slice(eq + 1).trim();
+        if (id && token && !id.includes(' ')) return { id, token };
+      }
+      return { token: line };
+    });
+  }
+
+  function parseModelLines(text) {
+    const models = {};
+    for (const line of text.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq > 0) {
+        models[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1).trim();
+      } else {
+        models[trimmed] = trimmed;
+      }
+    }
+    return models;
+  }
+
+  $('fPreset').addEventListener('change', () => {
+    const preset = state.presets.find((p) => p.name === $('fPreset').value);
+    if (!preset) return;
+    $('fProtocol').value = preset.protocol || 'openai';
+    $('fBaseUrl').value = preset.baseUrl || '';
+    if (!$('fName').value || state.raw?.providers?.some((p) => p.name === $('fName').value)) {
+      $('fName').value = preset.name === $('fPreset').value ? '' : '';
+    }
+  });
+
+  $('fReset').addEventListener('click', () => {
+    $('providerFormTitle').textContent = 'Add provider';
+    $('providerForm').reset();
+    $('fSubmit').textContent = 'Save provider';
+  });
+
+  async function saveProvider(event) {
+    event.preventDefault();
+    try {
+      showError('');
+      const provider = {
+        name: $('fName').value.trim(),
+        protocol: $('fProtocol').value,
+        baseUrl: $('fBaseUrl').value.trim(),
+        priority: Number($('fPriority').value) || 1,
+        keys: parseKeyLines($('fKeys').value),
+        models: parseModelLines($('fModels').value)
+      };
+      const authStyle = $('fAuthStyle').value;
+      if (authStyle !== 'bearer') provider.authStyle = authStyle;
+      if ($('fPreset').value) provider.preset = $('fPreset').value;
+      if (!Object.keys(provider.models).length) delete provider.models; // inherit preset models
+      await api('/admin/providers', { method: 'POST', body: { provider } });
+      showOk('Provider saved: ' + provider.name);
+      $('fReset').click();
+      loadProviders();
+    } catch (err) {
+      showError(err.message);
+    }
+  }
+  $('providerForm').addEventListener('submit', saveProvider);
+
+  async function deleteProvider(name) {
+    if (!confirm('Delete provider "' + name + '" from the config file?')) return;
+    try {
+      await api('/admin/providers/' + encodeURIComponent(name), { method: 'DELETE' });
+      showOk('Provider deleted: ' + name);
+      loadProviders();
+    } catch (err) {
+      showError(err.message);
+    }
+  }
+
+  // ---------- routing preview ----------
+  async function runPreview(event) {
+    event.preventDefault();
+    try {
+      showError('');
+      const prompt = $('pPrompt').value.trim();
+      const body = {
+        model: $('pModel').value.trim(),
+        protocol: $('pProtocol').value,
+        request: prompt ? { messages: [{ role: 'user', content: prompt }] } : { messages: [] }
+      };
+      if ($('pPolicy').value) body.policy = $('pPolicy').value;
+      const data = await api('/admin/routing/preview', { method: 'POST', body });
+      renderPreview(data);
+    } catch (err) {
+      showError(err.message);
+    }
+  }
+  $('previewForm').addEventListener('submit', runPreview);
+
+  function renderPreview(data) {
+    const host = $('previewResult');
+    host.innerHTML = '';
+    const head = el('div', 'panel-head');
+    head.style.marginTop = '16px';
+    const signals = (data.task && data.task.signals && data.task.signals.length) ? data.task.signals.join(', ') : 'none detected (treated as chat)';
+    head.appendChild(el('h2', null, 'Policy: ' + data.policy));
+    const sub = el('span', 'muted', 'task signals: ' + signals);
+    head.appendChild(sub);
+    host.appendChild(head);
+    const table = el('table', 'tbl');
+    const thead = el('thead');
+    const headRow = el('tr');
+    ['#', 'Provider', 'Upstream model', 'Key', 'Converted', 'Score'].forEach((label) => headRow.appendChild(el('th', null, label)));
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    const tbody = el('tbody');
+    for (const c of data.candidates || []) {
+      const tr = el('tr');
+      tr.appendChild(el('td', 'num', String(c.rank)));
+      tr.appendChild(el('td', null, c.provider));
+      tr.appendChild(el('td', null, c.upstreamModel));
+      tr.appendChild(el('td', null, c.key));
+      tr.appendChild(el('td', null, c.converted ? 'yes' : 'no'));
+      const scoreCell = el('td', 'num');
+      if (c.explain) {
+        const parts = Object.entries(c.explain).map(([k, v]) => k + '=' + (typeof v === 'number' ? Number(v.toFixed(4)) : v));
+        scoreCell.textContent = parts.join(' · ');
+      } else {
+        scoreCell.textContent = 'priority order';
+      }
+      tr.appendChild(scoreCell);
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    host.appendChild(table);
+  }
+
+  // ---------- global controls ----------
+  function syncCustom() {
+    $('customRange').classList.toggle('hidden', $('preset').value !== 'custom');
+  }
+  $('preset').addEventListener('change', syncCustom);
+
+  function setupTimer() {
+    if (state.timer) {
+      clearInterval(state.timer);
+      state.timer = null;
+    }
+    if ($('autoRefresh').checked) {
+      state.timer = setInterval(() => {
+        if (document.visibilityState === 'visible') loadUsage();
+      }, 30000);
+    }
+  }
+  $('autoRefresh').addEventListener('change', setupTimer);
+
+  function refreshAll() {
+    loadStats().catch((err) => showError(err.message));
+    loadUsage();
+  }
+
+  $('adminToken').value = state.token;
+  $('adminToken').addEventListener('change', () => {
+    state.token = $('adminToken').value.trim();
+    localStorage.setItem('shunter-admin-token', state.token);
+    refreshAll();
+  });
+  $('refresh').addEventListener('click', () => {
+    refreshAll();
+    if (!$('tab-providers').classList.contains('hidden')) loadProviders();
+  });
+
+  syncCustom();
+  refreshAll();
+})();
+</script>
+</body>
+</html>

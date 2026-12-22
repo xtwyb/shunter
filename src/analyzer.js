@@ -1,0 +1,94 @@
+// Rule-based request analyzer: classifies what a request is asking for so the
+// strategy layer can match it against model capabilities. Deterministic,
+// dependency-free and cheap — good enough to rank candidates, and always
+// overridable by an operator's own data.
+
+const CODE_RE = /```|function\s|def\s|class\s+\w|import\s+\w|require\(|SELECT\s+.*\s+FROM|<\/?[a-z]+>|npm\s|pip\s|git\s+|api\.|interface\s|const\s+\w+\s*=/i;
+const MATH_RE = /\d+\s*[+\-*/^%]\s*\d|integral|derivative|matrix|eigen|equation|proof|theorem|probability|calculus|linear algebra|微积分|矩阵|方程|证明/i;
+const REASONING_RE = /step[- ]by[- ]step|reason about|why\s+does|explain why|analyze|trade[- ]?off|root cause|derive|prove that|逐步|分析|推演|为什么/i;
+const VISION_HINT_RE = /image|picture|photo|screenshot|diagram|chart in|图片|截图/i;
+
+function collectText(parsedBody, protocol) {
+  const parts = [];
+  if (!parsedBody || typeof parsedBody !== 'object') return parts;
+
+  const pushContent = (content) => {
+    if (typeof content === 'string') {
+      parts.push(content);
+    } else if (Array.isArray(content)) {
+      for (const block of content) {
+        if (block && typeof block === 'object' && typeof block.text === 'string') parts.push(block.text);
+      }
+    }
+  };
+
+  if (protocol === 'anthropic') {
+    pushContent(parsedBody.system);
+    for (const message of parsedBody.messages || []) pushContent(message?.content);
+  } else {
+    if (typeof parsedBody.messages === 'string') parts.push(parsedBody.messages);
+    for (const message of parsedBody.messages || []) pushContent(message?.content);
+  }
+  return parts;
+}
+
+function hasImageContent(parsedBody, protocol) {
+  const messages = parsedBody?.messages;
+  if (!Array.isArray(messages)) return false;
+  for (const message of messages) {
+    if (!Array.isArray(message?.content)) continue;
+    for (const block of message.content) {
+      if (!block || typeof block !== 'object') continue;
+      if (protocol === 'anthropic' && block.type === 'image') return true;
+      if (protocol === 'openai' && (block.type === 'image_url' || block.type === 'input_image')) return true;
+    }
+  }
+  return false;
+}
+
+const LONGFORM_CHARS = 24_000; // ~6k tokens of context before "long-form" matters
+const TOOL_CALLS_HINT = 'tools';
+
+export function analyze(parsedBody, protocol) {
+  const text = collectText(parsedBody, protocol).join('\n');
+  const signals = [];
+
+  const weights = { code: 0, math: 0, reasoning: 0, longform: 0, chat: 0, vision: 0 };
+  let hits = 0;
+
+  if (CODE_RE.test(text)) {
+    weights.code = 1;
+    signals.push('code');
+    hits++;
+  }
+  if (MATH_RE.test(text)) {
+    weights.math = 1;
+    signals.push('math');
+    hits++;
+  }
+  if (REASONING_RE.test(text)) {
+    weights.reasoning = 1;
+    signals.push('reasoning');
+    hits++;
+  }
+  if (text.length >= LONGFORM_CHARS) {
+    weights.longform = 1;
+    signals.push('longform');
+    hits++;
+  }
+  if (hasImageContent(parsedBody, protocol) || VISION_HINT_RE.test(text)) {
+    weights.vision = 1;
+    signals.push('vision');
+    hits++;
+  }
+  if (Array.isArray(parsedBody?.tools) && parsedBody.tools.length) {
+    signals.push(TOOL_CALLS_HINT);
+  }
+
+  // Anything unclassified is ordinary conversation; give it weight so the
+  // capability profile never sums to zero (cheap+fast models shine here).
+  if (hits === 0) weights.chat = 1;
+  else weights.chat = 0.25;
+
+  return { weights, signals, textChars: text.length };
+}

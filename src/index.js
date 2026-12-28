@@ -19,7 +19,7 @@ try {
   process.exit(1);
 }
 
-const gateway = createGateway(loaded.config, { configPath, loadConfig: loadConfigFile });
+const gateway = createGateway(loaded.raw ?? loaded.config, { configPath, loadConfig: loadConfigFile });
 if (loaded.missing?.length) {
   log.warn('config references env vars that are not set', { missing: loaded.missing });
 }

@@ -10,6 +10,8 @@ import { readRawConfig, saveRawConfig, maskedConfig } from './store.js';
 import { presetNames, PRESETS } from './data/providers.js';
 import { listStrategies, planRouting, resolvePolicy } from './strategy/index.js';
 import { analyze } from './analyzer.js';
+import { planEvaluation, runEvaluation } from './eval.js';
+import { collectBenchmarks, computeSyncPlan } from './sync.js';
 import { log } from './log.js';
 
 function readDashboardHtml() {
@@ -108,12 +110,47 @@ export function createGateway(rawConfig, opts = {}) {
   router.health = healthMonitor.health;
   healthMonitor.start();
 
+  // Opt-in periodic sync (benchmarks.syncIntervalMs >= 60s): keeps pricing
+  // and headline scores fresh without anyone pressing the admin button.
+  let syncTimer = null;
+  async function runScheduledSync() {
+    const collected = await collectBenchmarks(state.config);
+    const raw = readRawConfig(state.configPath);
+    const plan = computeSyncPlan(raw, collected);
+    if (!plan.pricingChanges.length && !plan.benchmarkChanges.length) {
+      if (collected.errors.length) log.warn('scheduled benchmark sync had errors', { errors: collected.errors });
+      return;
+    }
+    const { config: next } = saveRawConfig(state.configPath, (rawConfig) => {
+      rawConfig.pricing = rawConfig.pricing || {};
+      for (const { model, price } of plan.pricingChanges) rawConfig.pricing[model] = price;
+      rawConfig.benchmarkTable = rawConfig.benchmarkTable || {};
+      for (const { model, score } of plan.benchmarkChanges) rawConfig.benchmarkTable[model] = score;
+      return rawConfig;
+    });
+    state.config = next;
+    router.reload(next);
+    healthMonitor.config = next;
+    log.info('scheduled benchmark sync applied', {
+      pricing: plan.pricingChanges.length,
+      benchmarkTable: plan.benchmarkChanges.length,
+      skippedMeasured: plan.skippedMeasured.length
+    });
+  }
+  if (config.benchmarks.syncIntervalMs >= 60_000 && state.configPath) {
+    syncTimer = setInterval(() => {
+      runScheduledSync().catch((err) => log.warn('scheduled benchmark sync failed', { error: err.message }));
+    }, config.benchmarks.syncIntervalMs);
+    syncTimer.unref?.();
+    state.lastSyncAt = null;
+  }
+
   function reload() {
     if (!state.configPath || !state.loadConfig) {
       throw new Error('reload is not available (gateway was not started from a config file)');
     }
     const loaded = state.loadConfig(state.configPath);
-    const nextRaw = loaded && loaded.config ? loaded.config : loaded;
+    const nextRaw = loaded?.raw ?? (loaded?.config ?? loaded);
     const next = normalizeConfig(nextRaw);
     state.config = next;
     router.reload(next);
@@ -342,7 +379,7 @@ export function createGateway(rawConfig, opts = {}) {
         const policy = body.policy && ['pinned', 'economic', 'smart', 'best'].includes(body.policy)
           ? body.policy
           : resolvePolicy(state.config, model, vmodel);
-        const parsedBody = body.request || { messages: [] };
+        const parsedBody = body.request || (body.messages || body.system ? body : { messages: [] });
         const profile = analyze(parsedBody, protocol);
         const ranked = planRouting(candidates, policy, {
           config: state.config,
@@ -363,6 +400,135 @@ export function createGateway(rawConfig, opts = {}) {
             explain: c.strategyExplain || null
           }))
         });
+        return;
+      }
+
+      // ---- offline evaluation (opt-in: evaluation.enabled) ----
+
+      if (path === '/admin/eval' && method === 'POST') {
+        if (!state.config.evaluation.enabled) {
+          sendJson(res, 403, {
+            ok: false,
+            error: 'evaluation is disabled — set evaluation.enabled: true in config (or the admin UI) to opt in'
+          });
+          return;
+        }
+        const rawBuf = await readBody(req, state.config.limits.maxBodyBytes);
+        let body = {};
+        try {
+          body = JSON.parse(rawBuf.toString('utf8') || '{}');
+        } catch {
+          sendJson(res, 400, { ok: false, error: 'request body is not valid JSON' });
+          return;
+        }
+        if (state.evalRunning) {
+          sendJson(res, 409, { ok: false, error: 'an evaluation is already running' });
+          return;
+        }
+        const options = {
+          models: Array.isArray(body.models) ? body.models.filter((m) => typeof m === 'string' && m) : undefined
+        };
+        if (body.dryRun === true) {
+          sendJson(res, 200, { ok: true, dryRun: true, plan: planEvaluation(state.config, options) });
+          return;
+        }
+        state.evalRunning = true;
+        try {
+          const report = await runEvaluation(state.config, options);
+          state.lastEvalReport = report;
+          let applied = false;
+          if (body.apply !== false && state.configPath) {
+            const { config: next } = saveRawConfig(state.configPath, (raw) => {
+              if (!raw.capabilityTable || typeof raw.capabilityTable !== 'object') raw.capabilityTable = {};
+              for (const [model, caps] of report.capabilityByModel()) {
+                raw.capabilityTable[model] = {
+                  ...(raw.capabilityTable[model] || {}),
+                  ...caps,
+                  source: 'measured',
+                  measuredAt: report.ranAt
+                };
+              }
+              return raw;
+            });
+            state.config = next;
+            router.reload(next);
+            healthMonitor.config = next;
+            applied = true;
+            log.info('evaluation applied to capabilityTable', {
+              models: [...report.capabilityByModel().keys()]
+            });
+          }
+          const { capabilityByModel, ...serializable } = report;
+          sendJson(res, 200, { ok: true, applied, capability: Object.fromEntries(capabilityByModel()), ...serializable });
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: err.message });
+        } finally {
+          state.evalRunning = false;
+        }
+        return;
+      }
+
+      if (path === '/admin/eval/results' && method === 'GET') {
+        if (!state.lastEvalReport) {
+          sendJson(res, 404, { ok: false, error: 'no evaluation has been run yet' });
+          return;
+        }
+        const { capabilityByModel, ...serializable } = state.lastEvalReport;
+        sendJson(res, 200, { ok: true, capability: Object.fromEntries(capabilityByModel()), ...serializable });
+        return;
+      }
+
+      // ---- benchmark/pricing sync (public sources; measured data wins) ----
+
+      if (path === '/admin/sync-benchmarks' && method === 'POST') {
+        const rawBuf = await readBody(req, state.config.limits.maxBodyBytes);
+        let body = {};
+        try {
+          body = JSON.parse(rawBuf.toString('utf8') || '{}');
+        } catch {
+          sendJson(res, 400, { ok: false, error: 'request body is not valid JSON' });
+          return;
+        }
+        const options = {
+          models: Array.isArray(body.models) ? body.models.filter((m) => typeof m === 'string' && m) : undefined
+        };
+        const collected = await collectBenchmarks(state.config, options);
+        const raw = state.configPath ? readRawConfig(state.configPath) : null;
+        const plan = computeSyncPlan(raw, collected, {
+          overwritePricing: body.overwritePricing === true,
+          overwriteBenchmarks: body.overwriteBenchmarks !== false
+        });
+        if (body.dryRun === true || !state.configPath) {
+          sendJson(res, 200, {
+            ok: true,
+            dryRun: body.dryRun === true,
+            persisted: false,
+            reason: state.configPath ? null : 'config management requires a config file',
+            errors: collected.errors,
+            ...plan
+          });
+          return;
+        }
+        try {
+          const { config: next } = saveRawConfig(state.configPath, (rawConfig) => {
+            rawConfig.pricing = rawConfig.pricing || {};
+            for (const { model, price } of plan.pricingChanges) rawConfig.pricing[model] = price;
+            rawConfig.benchmarkTable = rawConfig.benchmarkTable || {};
+            for (const { model, score } of plan.benchmarkChanges) rawConfig.benchmarkTable[model] = score;
+            return rawConfig;
+          });
+          state.config = next;
+          router.reload(next);
+          healthMonitor.config = next;
+          log.info('benchmarks synced', {
+            pricing: plan.pricingChanges.length,
+            benchmarkTable: plan.benchmarkChanges.length,
+            errors: collected.errors.length
+          });
+          sendJson(res, 200, { ok: true, dryRun: false, persisted: true, errors: collected.errors, ...plan });
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: err.message, errors: collected.errors, ...plan });
+        }
         return;
       }
 

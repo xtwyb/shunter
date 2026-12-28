@@ -49,12 +49,13 @@ function benchmarkFor(candidate, config) {
   return null;
 }
 
-function costScore(candidate, config) {
+function costScore(candidate, config, medianCost) {
   const price = priceFor(candidate, config);
-  // Unknown price ≈ free: self-hosted presets (ollama, vllm…) and exotic
-  // models sort first on cost. Operators who dislike that can add a cost
-  // or pricing entry for the model.
-  return price ? blendedCostPerM(price) : 0;
+  // Unknown price in `smart` falls back to the pool's median known cost, so
+  // unpriced exotics cannot park themselves at the head of the queue
+  // forever. (`economic` keeps unknown = free on purpose: self-hosted
+  // presets like ollama/vllm genuinely cost nothing.)
+  return price ? blendedCostPerM(price) : (medianCost ?? 0);
 }
 
 function weightedCapability(candidate, profile, config) {
@@ -108,13 +109,24 @@ const STRATEGIES = {
     describe: 'best capability-per-dollar for the detected task',
     score(candidate, context) {
       const capability = weightedCapability(candidate, context.profile, context.config);
-      const cost = Math.max(costScore(candidate, context.config), COST_FLOOR);
+      const cost = Math.max(costScore(candidate, context.config, context.medianCost), COST_FLOOR);
       // Value = capability per dollar. A cheap mediocre model can beat an
       // expensive great one — that is the point.
-      return {
-        key: -(capability / cost),
-        explain: { capability, costPerM: cost, value: capability / cost }
-      };
+      let value = capability / cost;
+      const explain = { capability, costPerM: cost, value };
+      // Hard veto: a model whose capability entry explicitly scores 0 on a
+      // hard capability the request needs (vision today) is guaranteed to
+      // fail — e.g. a text-only model facing an image. Push it to the back
+      // instead of letting cost arithmetic rescue it. Models with *no*
+      // data stay neutral: unknown is not unsupported.
+      const needed = context.profile?.weights || {};
+      const caps = capabilityFor(candidate, context.config);
+      if (caps && needed.vision > 0 && caps.vision === 0) {
+        value = 0;
+        explain.value = 0;
+        explain.vetoed = 'vision:0';
+      }
+      return { key: -value, explain };
     }
   }
 };
@@ -134,7 +146,22 @@ export function resolvePolicy(config, alias, vmodel) {
 export function rankCandidates(candidates, policy, { config, profile, alias }) {
   const strategy = STRATEGIES[policy];
   if (!strategy) return candidates;
-  const context = { config, profile, alias };
+  // Median of the candidates' known prices — used by `smart` as the assumed
+  // cost of unpriced models. Pools with mostly-expensive models push
+  // unknowns up, mostly-cheap pools pull them down: stays data-driven.
+  const knownCosts = candidates
+    .map((candidate) => priceFor(candidate, config))
+    .filter(Boolean)
+    .map((price) => blendedCostPerM(price))
+    .sort((a, b) => a - b);
+  let medianCost = 0;
+  if (knownCosts.length) {
+    const mid = Math.floor(knownCosts.length / 2);
+    medianCost = knownCosts.length % 2
+      ? knownCosts[mid]
+      : (knownCosts[mid - 1] + knownCosts[mid]) / 2;
+  }
+  const context = { config, profile, alias, medianCost };
   const scored = candidates.map((candidate, index) => {
     const { key, explain } = strategy.score(candidate, context);
     return { candidate, key, index, explain };

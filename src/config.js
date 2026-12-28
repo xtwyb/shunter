@@ -44,6 +44,41 @@ export function normalizeConfig(raw) {
   const sessionAffinity = isPlainObject(raw.sessionAffinity) ? raw.sessionAffinity : {};
   const routing = isPlainObject(raw.routing) ? raw.routing : {};
   const virtualModels = isPlainObject(raw.virtualModels) ? raw.virtualModels : {};
+  const evaluation = isPlainObject(raw.evaluation) ? raw.evaluation : {};
+  const benchmarks = isPlainObject(raw.benchmarks) ? raw.benchmarks : {};
+
+  const benchmarkSources = [];
+  if (benchmarks.sources !== undefined) {
+    if (!Array.isArray(benchmarks.sources)) {
+      throw configError('benchmarks.sources must be an array of { name, url, modelField, scoreField }');
+    }
+    for (const source of benchmarks.sources) {
+      if (
+        !isPlainObject(source) ||
+        typeof source.name !== 'string' ||
+        !source.name ||
+        typeof source.url !== 'string' ||
+        !/^https?:\/\//.test(source.url) ||
+        typeof source.modelField !== 'string' ||
+        !source.modelField ||
+        typeof source.scoreField !== 'string' ||
+        !source.scoreField
+      ) {
+        throw configError(
+          'benchmarks.sources[] each need { name, url (http/https), modelField, scoreField }; optional: headers, fromRange, toRange'
+        );
+      }
+      benchmarkSources.push({
+        name: source.name,
+        url: source.url,
+        headers: isPlainObject(source.headers) ? { ...source.headers } : {},
+        modelField: source.modelField,
+        scoreField: source.scoreField,
+        fromRange: Array.isArray(source.fromRange) ? [...source.fromRange] : null,
+        toRange: Array.isArray(source.toRange) ? [...source.toRange] : [0, 100]
+      });
+    }
+  }
 
   if (routing.defaultPolicy !== undefined && !POLICIES.has(routing.defaultPolicy)) {
     throw configError('routing.defaultPolicy must be one of: pinned, economic, smart, best');
@@ -166,6 +201,19 @@ export function normalizeConfig(raw) {
     routing: {
       defaultPolicy: routing.defaultPolicy ?? 'pinned',
       policies: isPlainObject(routing.policies) ? { ...routing.policies } : {}
+    },
+    evaluation: {
+      // Opt-in only: the harness spends real tokens on real channels, so it
+      // must never fire unless the operator explicitly flipped it on.
+      enabled: evaluation.enabled === true,
+      maxTokens: Math.max(1, Math.trunc(numberField(evaluation.maxTokens, 500, 'evaluation.maxTokens'))),
+      timeoutMs: Math.max(1000, Math.trunc(numberField(evaluation.timeoutMs, 120_000, 'evaluation.timeoutMs')))
+    },
+    benchmarks: {
+      // Headline-score sources for /admin/sync-benchmarks. Measured models
+      // (capabilityTable source: "measured") are never overwritten by sync.
+      sources: benchmarkSources,
+      syncIntervalMs: Math.max(0, Math.trunc(numberField(benchmarks.syncIntervalMs, 0, 'benchmarks.syncIntervalMs')))
     },
     pricing: isPlainObject(raw.pricing) ? { ...raw.pricing } : {},
     capabilityTable: isPlainObject(raw.capabilityTable) ? { ...raw.capabilityTable } : {},
@@ -385,5 +433,5 @@ export function loadConfigFile(path) {
     if (missing.size > 0) err.message += ` (unset env vars: ${[...missing].join(', ')})`;
     throw err;
   }
-  return { config, missing: [...missing] };
+  return { raw: expanded, config, missing: [...missing] };
 }

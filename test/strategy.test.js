@@ -99,3 +99,56 @@ test('blendedCostPerM sums input and output prices', () => {
   const price = blendedCostPerM({ input: 2, output: 10 });
   assert.equal(price, 12);
 });
+
+test('smart: vision:0 model is vetoed on image tasks, unknown models stay neutral', () => {
+  const cfg = {
+    routing: {},
+    pricing: {},
+    capabilityTable: {
+      // text-only workhorse: great at chat, explicitly zero vision
+      'cheap-text-model': { chat: 85, vision: 0 },
+      // a real multimodal model
+      'vision-pro': { chat: 88, vision: 92 }
+    },
+    benchmarkTable: {}
+  };
+  const pool = [
+    candidate('a', 'cheap-text-model'),
+    candidate('b', 'vision-pro'),
+    candidate('c', 'brand-new-unpriced-model') // no data at all
+  ];
+  const ranked = planRouting(pool, 'smart', {
+    config: cfg,
+    protocol: 'openai',
+    alias: 'm',
+    parsedBody: { messages: [{ role: 'user', content: [
+      { type: 'text', text: 'what is in this picture' },
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,x' } }
+    ] }] }
+  });
+  // The vetoed text-only model must sink to the tail...
+  assert.equal(ranked[ranked.length - 1].upstreamModel, 'cheap-text-model');
+  assert.equal(ranked[ranked.length - 1].strategyExplain.vetoed, 'vision:0');
+  assert.equal(ranked[ranked.length - 1].strategyExplain.value, 0);
+  // ...while both the vision-capable and the unknown model rank above it.
+  const above = ranked.slice(0, 2).map((c) => c.upstreamModel).sort();
+  assert.deepEqual(above, ['brand-new-unpriced-model', 'vision-pro']);
+});
+
+test('smart: unpriced models fall back to the pool median cost, not free', () => {
+  // Pool: one cheap priced model, one expensive priced model, one unpriced.
+  // The unpriced model must be assumed at the median known cost, so it no
+  // longer parks itself ahead of every priced candidate.
+  const cfg = { routing: {}, pricing: {}, capabilityTable: {}, benchmarkTable: {} };
+  const pool = [
+    candidate('a', 'gpt-4o-mini'),          // cheap, priced
+    candidate('b', 'claude-opus-4-1'),      // expensive, priced
+    candidate('c', 'mystery-model')         // unpriced
+  ];
+  const ranked = rankCandidates(pool, 'smart', { config: cfg, profile: null, alias: 'm' });
+  const explains = Object.fromEntries(ranked.map((c) => [c.upstreamModel, c.strategyExplain]));
+  assert.ok(explains['mystery-model'].costPerM > 0);
+  // assumed cost sits between the cheapest and the priciest known model
+  assert.ok(explains['gpt-4o-mini'].costPerM < explains['mystery-model'].costPerM);
+  assert.ok(explains['mystery-model'].costPerM < explains['claude-opus-4-1'].costPerM);
+});

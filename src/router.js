@@ -115,6 +115,42 @@ export class Router {
     return { candidates, matched: exact.length ? 'exact' : wildcard.length ? 'wildcard' : 'none' };
   }
 
+  // Explicit "provider/model" addressing: the first segment names a configured
+  // provider, the rest is that provider's model alias (or a wildcard
+  // passthrough). Explicit always wins over virtual models. Returns null when
+  // no provider matches, so the caller can fall through to normal resolution.
+  resolveExplicit(protocol, fullAlias, { cross = true } = {}) {
+    const slash = typeof fullAlias === 'string' ? fullAlias.indexOf('/') : -1;
+    if (slash <= 0 || slash === fullAlias.length - 1) return null;
+    const providerName = fullAlias.slice(0, slash);
+    const modelName = fullAlias.slice(slash + 1);
+    const provider = this.providers.find((p) => p.name === providerName);
+    if (!provider) return null;
+    const converted = provider.protocol !== protocol;
+    if (converted && !cross) return null;
+
+    // Resolve the model within this provider only: exact alias first, then
+    // the wildcard mapping. A missing model is a hard 404 for this provider
+    // rather than a silent fallback to someone else.
+    let upstreamModel = null;
+    if (Object.prototype.hasOwnProperty.call(provider.models, modelName)) {
+      const mapping = provider.models[modelName];
+      upstreamModel = mapping === '*' ? modelName : mapping;
+    } else if (Object.prototype.hasOwnProperty.call(provider.models, '*')) {
+      const mapping = provider.models['*'];
+      upstreamModel = mapping === '*' ? modelName : mapping;
+    }
+    return {
+      provider: providerName,
+      model: modelName,
+      upstreamModel,
+      candidates:
+        upstreamModel === null
+          ? []
+          : provider.keys.map((key) => ({ key, upstreamModel, converted }))
+    };
+  }
+
   // Virtual models ("shunter/auto" etc): the candidate pool spans every
   // model of the allowed providers (or an explicit model list). The strategy
   // layer then orders the pool per request.

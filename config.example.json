@@ -20,6 +20,13 @@
     "defaultPolicy": "pinned",
     "policies": {
       "deepseek-chat": "economic"
+    },
+    "economic": {
+      "cheapThreshold": 0.4,
+      "strongThreshold": 0.75
+    },
+    "smart": {
+      "minConfidence": 0.6
     }
   },
   "virtualModels": {

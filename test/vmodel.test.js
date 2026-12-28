@@ -114,6 +114,77 @@ test('unknown model error lists virtual models too', async () => {
   }
 });
 
+test('provider/model prefix pins one provider, beating virtual models', async () => {
+  const cheapUpstream = await startMockUpstream((record, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(openaiCompletion(record.body)));
+  });
+  const expensiveUpstream = await startMockUpstream((record, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(openaiCompletion(record.body)));
+  });
+  // defaultPolicy economic would otherwise send everything to the cheap
+  // provider; the explicit prefix must override that intent.
+  const gw = await startGateway(makeConfig('http://127.0.0.1:1', {
+    routing: { defaultPolicy: 'economic' },
+    providers: [
+      {
+        name: 'expensive',
+        protocol: 'openai',
+        baseUrl: `${expensiveUpstream.url}/v1`,
+        models: { 'gpt-4o': 'gpt-4o' },
+        keys: [{ id: 'k-exp', token: 'tok-exp' }]
+      },
+      {
+        name: 'cheap',
+        protocol: 'openai',
+        baseUrl: `${cheapUpstream.url}/v1`,
+        models: { 'gpt-4o-mini': 'gpt-4o-mini' },
+        keys: [{ id: 'k-cheap', token: 'tok-cheap' }]
+      }
+    ]
+  }));
+  try {
+    const forced = await postJson(`${gw.url}/v1/chat/completions`, {
+      model: 'expensive/gpt-4o',
+      messages: [{ role: 'user', content: 'hi' }]
+    });
+    assert.equal(forced.status, 200);
+    assert.equal(expensiveUpstream.requests.length, 1);
+    assert.equal(cheapUpstream.requests.length, 0);
+    assert.equal(forced.headers.get('x-shunter-routed-to'), 'expensive/gpt-4o');
+
+    // unknown provider is not treated as an explicit target
+    const unknownProvider = await postJson(`${gw.url}/v1/chat/completions`, {
+      model: 'nope/gpt-4o',
+      messages: []
+    });
+    assert.equal(unknownProvider.status, 404);
+
+    // known provider, unknown model -> 404 instead of falling back elsewhere
+    const unknownModel = await postJson(`${gw.url}/v1/chat/completions`, {
+      model: 'expensive/no-such-model',
+      messages: []
+    });
+    assert.equal(unknownModel.status, 404);
+    assert.equal(expensiveUpstream.requests.length, 1);
+
+    // preview understands the same syntax
+    const preview = await postJson(`${gw.url}/admin/routing/preview`, {
+      model: 'expensive/gpt-4o',
+      protocol: 'openai',
+      request: { messages: [{ role: 'user', content: 'hi' }] }
+    });
+    assert.equal(preview.status, 200);
+    const previewJson = await preview.json();
+    assert.equal(previewJson.candidates[0].provider, 'expensive');
+  } finally {
+    await gw.close();
+    await cheapUpstream.close();
+    await expensiveUpstream.close();
+  }
+});
+
 test('admin routing preview ranks candidates and reports the policy', async () => {
   const cheapUpstream = await startMockUpstream((record, res) => {
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -379,6 +450,78 @@ test('admin config API masks tokens and manages providers persistently', async (
   } finally {
     await gateway.close();
     await upstream.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('admin API: key-level delete, masked auth, extended settings, virtualModels replace', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shunter-test-'));
+  const configPath = path.join(dir, 'config.json');
+  fs.writeFileSync(
+    configPath,
+    JSON.stringify(
+      makeConfig('http://127.0.0.1:1', {
+        auth: { adminToken: 'admin-secret', clientKeys: ['c1'] },
+        providers: [
+          {
+            name: 'multi',
+            protocol: 'openai',
+            baseUrl: 'http://127.0.0.1:1/v1',
+            models: { m: 'm' },
+            keys: [
+              { id: 'k1', token: 't1' },
+              { id: 'k2', token: 't2' }
+            ]
+          }
+        ]
+      }),
+      null,
+      2
+    )
+  );
+  const gateway = createGateway(JSON.parse(fs.readFileSync(configPath, 'utf8')), { configPath });
+  await new Promise((resolve) => gateway.server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${gateway.server.address().port}`;
+  const headers = { 'x-admin-token': 'admin-secret', 'content-type': 'application/json' };
+  const put = (body) => fetch(`${url}/admin/config`, { method: 'PUT', headers, body: JSON.stringify(body) });
+  const onDisk = () => JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  try {
+    // key-level delete
+    const del = await fetch(`${url}/admin/providers/multi/keys/k2`, { method: 'DELETE', headers });
+    assert.equal(del.status, 200);
+    assert.deepEqual(onDisk().providers[0].keys.map((k) => k.id), ['k1']);
+
+    // deleting the last key would leave the provider invalid -> rejected
+    const delLast = await fetch(`${url}/admin/providers/multi/keys/k1`, { method: 'DELETE', headers });
+    assert.equal(delLast.status, 400);
+    assert.equal(onDisk().providers[0].keys.length, 1);
+
+    // masked admin token round-trips; clientKeys can be replaced
+    const authPut = await put({ auth: { adminToken: '***masked***', clientKeys: ['c2'] } });
+    assert.equal(authPut.status, 200);
+    assert.equal(onDisk().auth.adminToken, 'admin-secret');
+    assert.deepEqual(onDisk().auth.clientKeys, ['c2']);
+    assert.equal(gateway.config.auth.clientKeys[0], 'c2');
+
+    // extended hot-applicable settings
+    const settingsPut = await put({
+      probe: { enabled: false },
+      failover: { maxAttempts: 2 },
+      sessionAffinity: { enabled: false }
+    });
+    assert.equal(settingsPut.status, 200);
+    assert.equal(gateway.config.probe.enabled, false);
+    assert.equal(gateway.config.failover.maxAttempts, 2);
+    assert.equal(gateway.config.sessionAffinity.enabled, false);
+    assert.equal(onDisk().failover.maxAttempts, 2);
+
+    // virtualModels is a full-map replace (supports add/remove)
+    const vPut = await put({ virtualModels: { 'custom/one': { policy: 'best' } } });
+    assert.equal(vPut.status, 200);
+    assert.deepEqual(gateway.config.virtualModels.map((v) => v.alias), ['custom/one']);
+    assert.equal(onDisk().virtualModels['custom/one'].policy, 'best');
+  } finally {
+    await gateway.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

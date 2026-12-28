@@ -351,10 +351,14 @@ export async function forward({ req, res, method, path, bodyBuf, parsedBody, pro
   }
 
   const convertible = CONVERTIBLE_PATHS.has((path || '').split('?')[0]);
-  const vmodel = (config.virtualModels || []).find((v) => v.alias === alias);
+  // Explicit "provider/model" beats virtual models: it pins one provider.
+  const explicit = router.resolveExplicit(protocol, alias, { cross: convertible });
+  const vmodel = explicit ? null : (config.virtualModels || []).find((v) => v.alias === alias);
 
   let candidates;
-  if (vmodel) {
+  if (explicit) {
+    candidates = explicit.candidates;
+  } else if (vmodel) {
     candidates = router.virtualCandidates(vmodel, protocol);
   } else {
     ({ candidates } = router.resolve(protocol, alias, { cross: convertible }));

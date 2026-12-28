@@ -82,18 +82,49 @@ function headlineScore(candidate, config) {
   return benchmarkFor(candidate, config) ?? NEUTRAL_BENCHMARK;
 }
 
+function clamp01(n) {
+  return n < 0 ? 0 : n > 1 ? 1 : n;
+}
+
+// economic keeps its "cheapest first" promise for light tasks, but must not
+// hand hard work to a tiny model just because it is cheap. Complexity comes
+// from the analyzer; without it we behave exactly like before.
+const WEAK_CAPABILITY = 40;
+
+function economicTier(profile, config) {
+  const economic = config.routing?.economic || {};
+  const cheapThreshold = clamp01(economic.cheapThreshold ?? 0.4);
+  const strongThreshold = clamp01(economic.strongThreshold ?? 0.75);
+  const complexity = profile?.complexity;
+  if (typeof complexity !== 'number') return 'cheap';
+  if (complexity >= strongThreshold) return 'strong';
+  if (complexity >= cheapThreshold) return 'balanced';
+  return 'cheap';
+}
+
 // score(): lower is better (a sort key). Each strategy returns [primaryKey].
 const STRATEGIES = {
   economic: {
     label: 'economic',
-    describe: 'cheapest candidate first',
+    describe: 'cheapest candidate first (stronger models for harder tasks)',
     score(candidate, context) {
       const price = priceFor(candidate, context.config);
       // Unknown price ≈ free: self-hosted presets (ollama, vllm…) and exotic
       // models sort first on cost. Operators who dislike that can add a cost
       // or pricing entry for the model.
       const cost = price ? blendedCostPerM(price) : 0;
-      return { key: cost, explain: { costPerM: cost, priced: Boolean(price) } };
+      const tier = economicTier(context.profile, context.config);
+      const explain = { costPerM: cost, priced: Boolean(price), tier };
+      if (tier === 'cheap') return { key: cost, explain };
+
+      const capability = weightedCapability(candidate, context.profile, context.config);
+      explain.capability = capability;
+      if (tier === 'strong') {
+        // Hard task: capability dominates, cost only breaks ties.
+        return { key: -capability + cost * 1e-6, explain };
+      }
+      // Balanced: weak models sink below anything that clears the floor.
+      return { key: capability < WEAK_CAPABILITY ? 1e6 + cost : cost, explain };
     }
   },
   best: {
@@ -108,6 +139,18 @@ const STRATEGIES = {
     label: 'smart',
     describe: 'best capability-per-dollar for the detected task',
     score(candidate, context) {
+      // Low-confidence classification: do not guess at capability. Fall back
+      // to pure price so a vague prompt cannot accidentally pick an expensive
+      // model on a misread signal.
+      const minConfidence = clamp01(context.config.routing?.smart?.minConfidence ?? 0.6);
+      if (
+        context.profile &&
+        typeof context.profile.confidence === 'number' &&
+        context.profile.confidence < minConfidence
+      ) {
+        const { key, explain } = STRATEGIES.economic.score(candidate, context);
+        return { key, explain: { ...explain, policy: 'economic', fallback: 'low-confidence' } };
+      }
       const capability = weightedCapability(candidate, context.profile, context.config);
       const cost = Math.max(costScore(candidate, context.config, context.medianCost), COST_FLOOR);
       // Value = capability per dollar. A cheap mediocre model can beat an

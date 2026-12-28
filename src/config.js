@@ -91,6 +91,26 @@ export function normalizeConfig(raw) {
       throw configError(`routing.policies["${alias}"] must be one of: pinned, economic, smart, best`);
     }
   }
+  const unitField = (value, name) => {
+    if (value === undefined) return undefined;
+    const num = Number(value);
+    if (!Number.isFinite(num) || num < 0 || num > 1) throw configError(`${name} must be between 0 and 1`);
+    return num;
+  };
+  const economic = isPlainObject(routing.economic) ? routing.economic : {};
+  if (routing.economic !== undefined && !isPlainObject(routing.economic)) {
+    throw configError('routing.economic must be an object of { cheapThreshold, strongThreshold }');
+  }
+  const cheapThreshold = unitField(economic.cheapThreshold, 'routing.economic.cheapThreshold') ?? 0.4;
+  const strongThreshold = unitField(economic.strongThreshold, 'routing.economic.strongThreshold') ?? 0.75;
+  if (cheapThreshold > strongThreshold) {
+    throw configError('routing.economic.cheapThreshold must not exceed strongThreshold');
+  }
+  const smart = isPlainObject(routing.smart) ? routing.smart : {};
+  if (routing.smart !== undefined && !isPlainObject(routing.smart)) {
+    throw configError('routing.smart must be an object of { minConfidence }');
+  }
+  const minConfidence = unitField(smart.minConfidence, 'routing.smart.minConfidence') ?? 0.6;
   for (const key of ['pricing', 'capabilityTable', 'benchmarkTable']) {
     if (raw[key] !== undefined && !isPlainObject(raw[key])) throw configError(`${key} must be an object`);
   }
@@ -204,7 +224,9 @@ export function normalizeConfig(raw) {
     },
     routing: {
       defaultPolicy: routing.defaultPolicy ?? 'pinned',
-      policies: isPlainObject(routing.policies) ? { ...routing.policies } : {}
+      policies: isPlainObject(routing.policies) ? { ...routing.policies } : {},
+      economic: { cheapThreshold, strongThreshold },
+      smart: { minConfidence }
     },
     evaluation: {
       // Opt-in only: the harness spends real tokens on real channels, so it

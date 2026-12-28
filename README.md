@@ -54,6 +54,18 @@ x-shunter-provider: deepseek
 x-shunter-key: deepseek-1
 ```
 
+### Docker
+
+```bash
+docker build -t shunter .
+docker run -p 8787:8787 \
+  -v "$PWD/config.json:/app/config.json:ro" \
+  -v shunter-data:/data \
+  shunter
+```
+
+`config.json` is mounted read-only (it holds secrets). Set `"usage": { "file": "/data/usage.jsonl" }` to persist usage in the volume.
+
 ## Routing policies
 
 Each request is resolved by one of four configurable policies:
@@ -78,6 +90,23 @@ Assign them globally, per alias, or per virtual model:
     "shunter/cheap": { "policy": "economic" },
     "shunter/best":  { "policy": "best"   }
   }
+}
+```
+
+**Pin one provider explicitly.** Any request can bypass virtual-model selection with `provider/model`:
+
+```bash
+{"model": "deepseek/deepseek-chat", "messages": [...]}
+```
+
+The first segment must match a configured provider name; the rest is that provider's model alias (or the wildcard passthrough). Explicit addressing always wins over virtual models — the escape hatch when you need one exact backend.
+
+**Tuning `economic` and `smart`.** `economic` is cheapest-first for light tasks, but escalates for harder ones: at `complexity ≥ cheapThreshold` weak models are pushed back, and at `complexity ≥ strongThreshold` capability dominates and cost only breaks ties. `smart` falls back to `economic` when the analyzer's confidence is below `minConfidence`, rather than acting on a guess.
+
+```json
+"routing": {
+  "economic": { "cheapThreshold": 0.4, "strongThreshold": 0.75 },
+  "smart": { "minConfidence": 0.6 }
 }
 ```
 
@@ -127,13 +156,13 @@ Any OpenAI-compatible endpoint works even without a preset — `protocol`, `base
 
 Shunter ships a built-in dark-mode dashboard at `/dashboard`:
 
-- **Overview** — key health panel
+- **Overview** — request/error-rate/failover counters plus per-key health and where each alias actually landed
 - **Usage** — usage time series and per-dimension stats
-- **Providers** — add/edit providers from the preset registry, keys masked on read, persisted atomically to your config file (no restart)
-- **Routing** — task-aware routing preview per prompt
-- **Settings** — evaluation switch and default routing policy (persisted to the config file)
+- **Providers** — add/edit providers from the preset registry and delete individual keys; keys masked on read, persisted atomically to your config file (no restart)
+- **Routing** — task-aware routing preview per prompt and a virtual-model editor
+- **Settings** — evaluation, routing policy, probe/failover/session-affinity knobs and access tokens (persisted to the config file)
 
-Headless? `GET`/`PUT /admin/config`, `POST /admin/providers`, `DELETE /admin/providers/:name`, `POST /admin/routing/preview`, `POST /admin/reload`, `GET /admin/stats`, `GET /admin/usage` — protect them with `auth.adminToken`.
+Headless? `GET`/`PUT /admin/config`, `POST /admin/providers`, `DELETE /admin/providers/:name`, `DELETE /admin/providers/:name/keys/:id`, `POST /admin/routing/preview`, `POST /admin/reload`, `GET /admin/stats`, `GET /admin/usage` — protect them with `auth.adminToken`.
 
 **Offline evaluation (opt-in).** Flip `"evaluation": { "enabled": true }` in the config, then `POST /admin/eval` runs the built-in prompt suite against live candidates and persists per-provider scores (`GET /admin/eval/results`). Grading is deterministic and bounded to a few hundred tokens per run, so the cost stays negligible. Scores marked `source: "measured"` take precedence in the built-in tables.
 
@@ -167,7 +196,7 @@ Full annotated sample: [`config.example.json`](./config.example.json).
 - **Improve the router:** the analyzer and policies live in [`src/analyzer.js`](./src/analyzer.js) and [`src/strategy/`](./src/strategy/) — pure functions, fully unit-tested, easy to reason about.
 
 ```bash
-npm test    # 100 tests, node --test, zero external devDeps
+npm test    # 112 tests, node --test, zero external devDeps
 ```
 
 ## License

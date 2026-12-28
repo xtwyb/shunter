@@ -50,6 +50,7 @@ test('records input/output tokens for non-streaming OpenAI responses', async () 
     assert.equal(usage.byModel[0].model, 'm');
     assert.equal(usage.byKey[0].key, 'k1');
     assert.equal(usage.byProvider[0].provider, 'mock');
+    assert.equal(usage.byRoute[0].route, 'm → mock/m-up');
 
     const stats = await (await fetch(`${gw.url}/admin/stats`)).json();
     assert.equal(stats.tokens.inputTokens, 11);

@@ -54,6 +54,18 @@ x-shunter-provider: deepseek
 x-shunter-key: deepseek-1
 ```
 
+### Docker
+
+```bash
+docker build -t shunter .
+docker run -p 8787:8787 \
+  -v "$PWD/config.json:/app/config.json:ro" \
+  -v shunter-data:/data \
+  shunter
+```
+
+`config.json` 以只读方式挂载（内含密钥）。将 `"usage": { "file": "/data/usage.jsonl" }` 写入配置即可把用量持久化到数据卷。
+
 ## 路由策略
 
 每个请求由四种可配置策略之一裁决：
@@ -78,6 +90,23 @@ x-shunter-key: deepseek-1
     "shunter/cheap": { "policy": "economic" },
     "shunter/best":  { "policy": "best"     }
   }
+}
+```
+
+**显式锁定单个供应商。** 任意请求都可用 `provider/model` 绕过虚拟模型选择：
+
+```bash
+{"model": "deepseek/deepseek-chat", "messages": [...]}
+```
+
+第一段必须是已配置的供应商名，其余部分是该供应商的模型别名（或通配透传）。显式寻址永远优先于虚拟模型——需要“就要这个后端”时的逃生通道。
+
+**调节 `economic` 与 `smart`。** `economic` 对轻任务仍是最便宜优先，但会随难度升级：`complexity ≥ cheapThreshold` 时把弱模型压后，`complexity ≥ strongThreshold` 时能力优先、成本只做平局裁决。`smart` 在分析器置信度低于 `minConfidence` 时回退到 `economic`，不基于误判下注。
+
+```json
+"routing": {
+  "economic": { "cheapThreshold": 0.4, "strongThreshold": 0.75 },
+  "smart": { "minConfidence": 0.6 }
 }
 ```
 
@@ -127,13 +156,13 @@ score = Σ (能力[信号] × 权重[信号]) / 混合_$每百万
 
 内置深色管理台位于 `/dashboard`：
 
-- **Overview** —— Key 健康面板
+- **Overview** —— 请求数/错误率/故障切换计数，Key 健康，以及每个别名实际落到了哪个后端
 - **Usage** —— 用量时序与分维度统计
-- **Providers** —— 从预设注册表添加/编辑供应商，读取时 Key 掩码、原子写回配置文件（无需重启）
-- **Routing** —— 任务感知路由预览
-- **Settings** —— 评测开关与默认路由策略（写回配置文件）
+- **Providers** —— 从预设注册表添加/编辑供应商，并可删除单个 Key；读取时 Key 掩码、原子写回配置文件（无需重启）
+- **Routing** —— 任务感知路由预览与虚拟模型编辑器
+- **Settings** —— 评测、路由策略、探活/故障切换/会话粘性等开关与访问令牌（写回配置文件）
 
-无界面场景用 `GET`/`PUT /admin/config`、`POST /admin/providers`、`DELETE /admin/providers/:name`、`POST /admin/routing/preview`、`POST /admin/reload`、`GET /admin/stats`、`GET /admin/usage`，用 `auth.adminToken` 保护。
+无界面场景用 `GET`/`PUT /admin/config`、`POST /admin/providers`、`DELETE /admin/providers/:name`、`DELETE /admin/providers/:name/keys/:id`、`POST /admin/routing/preview`、`POST /admin/reload`、`GET /admin/stats`、`GET /admin/usage`，用 `auth.adminToken` 保护。
 
 **离线评测（默认关闭）。** 在配置中打开 `"evaluation": { "enabled": true }` 后，`POST /admin/eval` 会用内置题目集对存活候选实测打分并持久化（`GET /admin/eval/results` 查看）。判卷是确定性的，单次只消耗几百 token，成本可忽略；标记为 `source: "measured"` 的分数会在内置表中优先采用。
 
@@ -167,7 +196,7 @@ score = Σ (能力[信号] × 权重[信号]) / 混合_$每百万
 - **改进路由器：** 分析器与策略位于 [`src/analyzer.js`](./src/analyzer.js) 与 [`src/strategy/`](./src/strategy/)——纯函数、全单测、易于推理。
 
 ```bash
-npm test    # 100 个测试，node --test，零外部 dev 依赖
+npm test    # 112 个测试，node --test，零外部 dev 依赖
 ```
 
 ## 许可证

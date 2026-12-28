@@ -281,6 +281,7 @@ export class UsageStore {
     const byModel = new Map();
     const byKey = new Map();
     const byProtocol = new Map();
+    const byRoute = new Map();
 
     for (const rec of this.records) {
       if (!(rec.ts >= fromMs && rec.ts < toMs)) continue;
@@ -300,6 +301,9 @@ export class UsageStore {
       groupAdd(byModel, rec.model, rec);
       groupAdd(byKey, rec.key, rec);
       groupAdd(byProtocol, rec.protocol, rec);
+      // Client-facing alias → concrete backend: shows where virtual models
+      // actually sent traffic, per-request, without extra bookkeeping.
+      groupAdd(byRoute, `${rec.model} → ${rec.provider}/${rec.upstreamModel}`, rec);
     }
 
     return {
@@ -316,7 +320,8 @@ export class UsageStore {
       byProvider: groupsOut(byProvider, 'provider'),
       byModel: groupsOut(byModel, 'model'),
       byKey: groupsOut(byKey, 'key'),
-      byProtocol: groupsOut(byProtocol, 'protocol')
+      byProtocol: groupsOut(byProtocol, 'protocol'),
+      byRoute: groupsOut(byRoute, 'route')
     };
   }
 

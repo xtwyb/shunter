@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolvePolicy, planRouting, rankCandidates, listStrategies } from '../src/strategy/index.js';
 import { blendedCostPerM } from '../src/data/pricing.js';
+import { normalizeConfig } from '../src/config.js';
 
 const config = { routing: {}, pricing: {}, capabilityTable: {}, benchmarkTable: {} };
 
@@ -93,6 +94,82 @@ test('config cost overrides beat built-in pricing', () => {
   const ranked = rankCandidates(pool, 'economic', { config: custom, profile: null, alias: 'm' });
   // gpt-4o ($2.5/$10) now undercuts the overridden gpt-4o-mini ($999)
   assert.equal(ranked[0].upstreamModel, 'gpt-4o');
+});
+
+test('economic: hard tasks demand a strong model, light tasks stay cheapest', () => {
+  const cfg = {
+    routing: { economic: { cheapThreshold: 0.4, strongThreshold: 0.75 } },
+    pricing: {
+      weak: { input: 0.1, output: 0.1 },
+      strong: { input: 10, output: 10 }
+    },
+    capabilityTable: { weak: { code: 30 }, strong: { code: 90 } },
+    benchmarkTable: {}
+  };
+  const weights = { code: 1, math: 0, reasoning: 0, longform: 0, chat: 0, vision: 0 };
+  const pool = () => [candidate('a', 'weak'), candidate('b', 'strong')];
+
+  const light = rankCandidates(pool(), 'economic', {
+    config: cfg,
+    profile: { complexity: 0.1, confidence: 0.9, weights },
+    alias: 'm'
+  });
+  assert.equal(light[0].upstreamModel, 'weak');
+  assert.equal(light[0].strategyExplain.tier, 'cheap');
+
+  const hard = rankCandidates(pool(), 'economic', {
+    config: cfg,
+    profile: { complexity: 0.9, confidence: 0.9, weights },
+    alias: 'm'
+  });
+  assert.equal(hard[0].upstreamModel, 'strong');
+  assert.equal(hard[0].strategyExplain.tier, 'strong');
+
+  const medium = rankCandidates(pool(), 'economic', {
+    config: cfg,
+    profile: { complexity: 0.5, confidence: 0.9, weights },
+    alias: 'm'
+  });
+  // balanced tier: the weak model (capability 30 < 40) sinks behind the strong one
+  assert.equal(medium[0].upstreamModel, 'strong');
+  assert.equal(medium[0].strategyExplain.tier, 'balanced');
+});
+
+test('smart: low-confidence classification falls back to economic', () => {
+  const cfg = {
+    routing: { smart: { minConfidence: 0.6 } },
+    pricing: { weak: { input: 0.1, output: 0.1 }, strong: { input: 10, output: 10 } },
+    capabilityTable: { weak: { chat: 90 }, strong: { chat: 95 } },
+    benchmarkTable: {}
+  };
+  const ranked = rankCandidates([candidate('a', 'weak'), candidate('b', 'strong')], 'smart', {
+    config: cfg,
+    profile: { complexity: 0.1, confidence: 0.1, weights: { chat: 1 } },
+    alias: 'm'
+  });
+  assert.equal(ranked[0].upstreamModel, 'weak');
+  assert.equal(ranked[0].strategyExplain.fallback, 'low-confidence');
+  assert.equal(ranked[0].strategyExplain.policy, 'economic');
+});
+
+test('config validates routing thresholds', () => {
+  const base = {
+    providers: [
+      {
+        name: 'p',
+        protocol: 'openai',
+        baseUrl: 'http://127.0.0.1:1/v1',
+        models: { m: 'm' },
+        keys: [{ token: 't' }]
+      }
+    ]
+  };
+  const good = normalizeConfig({ ...base, routing: { economic: { cheapThreshold: 0.3, strongThreshold: 0.8 } } });
+  assert.deepEqual(good.routing.economic, { cheapThreshold: 0.3, strongThreshold: 0.8 });
+  assert.equal(good.routing.smart.minConfidence, 0.6);
+  assert.throws(() => normalizeConfig({ ...base, routing: { economic: { cheapThreshold: 0.9, strongThreshold: 0.2 } } }));
+  assert.throws(() => normalizeConfig({ ...base, routing: { economic: { cheapThreshold: 1.5 } } }));
+  assert.throws(() => normalizeConfig({ ...base, routing: { smart: { minConfidence: -0.1 } } }));
 });
 
 test('blendedCostPerM sums input and output prices', () => {

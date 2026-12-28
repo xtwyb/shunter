@@ -123,12 +123,25 @@
 
   <!-- ============ overview ============ -->
   <section id="tab-overview">
+    <section class="cards">
+      <div class="card"><div class="label">Requests</div><div class="value" id="oRequests">–</div><div class="hint" id="oSuccess"></div></div>
+      <div class="card"><div class="label">Error rate</div><div class="value" id="oErrorRate">–</div><div class="hint" id="oFailures"></div></div>
+      <div class="card"><div class="label">Failovers</div><div class="value" id="oFailovers">–</div><div class="hint">requests that survived a retry</div></div>
+      <div class="card"><div class="label">Upstream attempts</div><div class="value" id="oAttempts">–</div><div class="hint" id="oAttemptsHint"></div></div>
+    </section>
     <section class="panel">
       <div class="panel-head">
         <h2>Key state</h2>
         <span class="muted">state / cooldown / in-flight from /admin/stats · accumulated usage from /admin/usage · balance only for DeepSeek</span>
       </div>
       <div id="keyStatus"><div class="empty">loading…</div></div>
+    </section>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Routing destinations</h2>
+        <span class="muted">client alias → concrete provider/model, from /admin/usage</span>
+      </div>
+      <div id="routeDestinations"><div class="empty">loading…</div></div>
     </section>
   </section>
 
@@ -248,7 +261,15 @@
         <span class="muted">stable aliases the gateway routes to the best-fit real model per request</span>
       </div>
       <div id="vmodelList"><div class="empty">loading…</div></div>
-      <p class="muted">Configure virtual models and routing policies in the config file (see README), or via the Routing tab preview.</p>
+      <p class="muted">Edit virtual models and routing policies in the Routing tab, or in the config file (see README).</p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Provider keys</h2>
+        <span class="muted">delete a single key without editing the whole provider · tokens are masked</span>
+      </div>
+      <div id="keyList"><div class="empty">loading…</div></div>
     </section>
   </section>
 
@@ -282,6 +303,37 @@
       </form>
       <div id="previewResult"></div>
     </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2 id="vmodelFormTitle">Add virtual model</h2>
+        <span class="muted">stable alias backed by a candidate pool · saved to the config file and hot-applied</span>
+      </div>
+      <form id="vmodelForm" class="stack">
+        <div class="row">
+          <label>Alias <input id="vAlias" placeholder="my/auto" required style="min-width:180px;"></label>
+          <label>Policy
+            <select id="vPolicy">
+              <option value="">inherit default</option>
+              <option value="pinned">pinned</option>
+              <option value="economic">economic</option>
+              <option value="smart">smart</option>
+              <option value="best">best</option>
+            </select>
+          </label>
+        </div>
+        <div class="row">
+          <label>Providers <input id="vProviders" placeholder="comma-separated names; blank = all" style="min-width:240px;"></label>
+          <label>Models <input id="vModels" placeholder="comma-separated aliases; blank = all" style="min-width:240px;"></label>
+        </div>
+        <label>Description <input id="vDescription" placeholder="optional"></label>
+        <div class="row">
+          <button type="submit" class="primary" id="vSubmit">Save virtual model</button>
+          <button type="button" id="vReset">Clear form</button>
+        </div>
+      </form>
+      <div id="vmodelEditorList"></div>
+    </section>
   </section>
 
   <!-- ============ settings ============ -->
@@ -304,6 +356,29 @@
             <option value="smart">smart (capability per dollar)</option>
             <option value="best">best (top benchmark)</option>
           </select>
+        </label>
+        <h3>Health probe</h3>
+        <label class="row"><input type="checkbox" id="sProbeEnabled"> Enable active health probing (<code>probe.enabled</code>)</label>
+        <div class="row">
+          <label>Probe interval (ms) <input id="sProbeIntervalMs" type="number" min="0" step="1000" style="width:150px;"></label>
+        </div>
+        <h3>Failover</h3>
+        <div class="row">
+          <label>Max attempts <input id="sMaxAttempts" type="number" min="1" step="1" style="width:100px;"></label>
+          <label>Base cooldown (ms) <input id="sBaseCooldown" type="number" min="0" step="1000" style="width:150px;"></label>
+          <label>Max cooldown (ms) <input id="sMaxCooldown" type="number" min="0" step="1000" style="width:150px;"></label>
+        </div>
+        <h3>Session affinity</h3>
+        <label class="row"><input type="checkbox" id="sAffinityEnabled"> Keep conversations on one backend (<code>sessionAffinity.enabled</code>)</label>
+        <div class="row">
+          <label>TTL (ms) <input id="sAffinityTtl" type="number" min="0" step="60000" style="width:160px;"></label>
+        </div>
+        <h3>Access (optional)</h3>
+        <div class="row">
+          <label>Admin token <input id="sAdminToken" type="password" placeholder="leave blank to keep current" autocomplete="off" style="min-width:220px;"></label>
+        </div>
+        <label>Client keys <span class="muted">(one per line; leave blank to keep current)</span>
+          <textarea id="sClientKeys" rows="2" placeholder="sk-client-1"></textarea>
         </label>
         <div class="row"><button type="submit" class="primary">Save settings</button></div>
       </form>
@@ -330,7 +405,9 @@
     lastStats: null,
     usageByKey: {},
     raw: null,
-    presets: []
+    presets: [],
+    vmodels: [],
+    vmodelEditing: null
   };
 
   function headers() {
@@ -370,6 +447,7 @@
         if (tab.id.startsWith('tab-')) tab.classList.toggle('hidden', tab.id !== 'tab-' + button.dataset.tab);
       }
       if (button.dataset.tab === 'providers') loadProviders();
+      if (button.dataset.tab === 'routing') loadProviders();
       if (button.dataset.tab === 'usage') loadUsage();
       if (button.dataset.tab === 'settings') loadSettings();
     });
@@ -431,7 +509,28 @@
     const tokens = stats.tokens || {};
     $('keyStatus').title = '';
     state.lastStats = stats;
+    renderOverviewCards();
     renderKeyStatus();
+  }
+
+  function renderOverviewCards() {
+    const g = (state.lastStats && state.lastStats.global) || {};
+    const requests = g.requests || 0;
+    const attempts = g.attempts || 0;
+    const successes = g.successes || 0;
+    const failures = g.failures || 0;
+    const failovers = g.failovers || 0;
+    const finished = successes + failures;
+    const errorRate = finished ? failures / finished : 0;
+    $('oRequests').textContent = fmt(requests);
+    $('oSuccess').textContent = fmt(successes) + ' successful attempts';
+    $('oErrorRate').textContent = (errorRate * 100).toFixed(1) + '%';
+    $('oFailures').textContent = fmt(failures) + ' failed attempts';
+    $('oFailovers').textContent = fmt(failovers);
+    $('oAttempts').textContent = fmt(attempts);
+    $('oAttemptsHint').textContent = requests
+      ? (attempts / Math.max(1, requests)).toFixed(2) + ' per request'
+      : 'no traffic yet';
   }
 
   function quotaState(k) {
@@ -532,6 +631,7 @@
     renderTable('byProvider', data.byProvider || [], 'provider', 'Provider');
     renderTable('byModel', data.byModel || [], 'model', 'Model');
     renderTable('byKey', data.byKey || [], 'key', 'Key');
+    renderRouteDestinations(data.byRoute || []);
     const options = $('modelOptions');
     options.innerHTML = '';
     for (const row of data.byModel || []) {
@@ -602,6 +702,34 @@
     host.appendChild(table);
   }
 
+  function renderRouteDestinations(rows) {
+    const host = $('routeDestinations');
+    host.innerHTML = '';
+    if (!rows.length) {
+      host.appendChild(el('div', 'empty', 'no traffic in the selected range'));
+      return;
+    }
+    const table = el('table', 'tbl');
+    const thead = el('thead');
+    const headRow = el('tr');
+    ['Route', 'Requests', 'Input', 'Output', 'Total'].forEach((label, index) => {
+      headRow.appendChild(el('th', index === 0 ? null : 'num', label));
+    });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    const tbody = el('tbody');
+    for (const row of rows) {
+      const tr = el('tr');
+      tr.appendChild(el('td', null, row.route));
+      [row.requests, row.inputTokens, row.outputTokens, row.totalTokens].forEach((value) => {
+        tr.appendChild(el('td', 'num', fmt(value)));
+      });
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    host.appendChild(table);
+  }
+
   // ---------- providers ----------
   async function loadProviders() {
     try {
@@ -617,8 +745,11 @@
         option.textContent = preset.name + (preset.category ? ' (' + preset.category + ')' : '');
         presetSelect.appendChild(option);
       }
+      state.vmodels = (data.virtualModels || []).map((v) => ({ ...v }));
       renderProviderList(data.raw.providers || []);
-      renderVmodelList(data.virtualModels || []);
+      renderVmodelList(state.vmodels);
+      renderVmodelEditorList();
+      renderKeyList(data.raw.providers || []);
     } catch (err) {
       showError(err.message);
       $('providerList').innerHTML = '';
@@ -695,6 +826,179 @@
     }
     table.appendChild(tbody);
     host.appendChild(table);
+  }
+
+  function renderKeyList(providers) {
+    const host = $('keyList');
+    host.innerHTML = '';
+    const rows = [];
+    for (const p of providers) {
+      (p.keys || []).forEach((k, index) => {
+        rows.push({
+          provider: p.name,
+          id: k.id || p.name + '-' + (index + 1),
+          token: k.token || '',
+          priority: k.priority
+        });
+      });
+    }
+    if (!rows.length) {
+      host.appendChild(el('div', 'empty', 'no keys configured'));
+      return;
+    }
+    const table = el('table', 'tbl');
+    const thead = el('thead');
+    const headRow = el('tr');
+    ['Key', 'Provider', 'Token', 'Priority', ''].forEach((label) => headRow.appendChild(el('th', null, label)));
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    const tbody = el('tbody');
+    for (const row of rows) {
+      const tr = el('tr');
+      tr.appendChild(el('td', null, row.id));
+      tr.appendChild(el('td', null, row.provider));
+      tr.appendChild(el('td', null, row.token));
+      tr.appendChild(el('td', 'num', row.priority === undefined ? '—' : String(row.priority)));
+      const actions = el('td');
+      const button = el('button', 'danger', 'Delete');
+      button.addEventListener('click', () => deleteKey(row.provider, row.id));
+      actions.appendChild(button);
+      tr.appendChild(actions);
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    host.appendChild(table);
+  }
+
+  async function deleteKey(provider, id) {
+    if (!confirm('Delete key "' + id + '" from provider "' + provider + '"?')) return;
+    try {
+      showError('');
+      await api('/admin/providers/' + encodeURIComponent(provider) + '/keys/' + encodeURIComponent(id), {
+        method: 'DELETE'
+      });
+      showOk('Key deleted: ' + id);
+      loadProviders();
+    } catch (err) {
+      showError(err.message);
+    }
+  }
+
+  function vmodelsMap() {
+    const map = {};
+    for (const v of state.vmodels) {
+      const spec = {};
+      if (v.policy) spec.policy = v.policy;
+      if (v.providers && v.providers.length) spec.providers = v.providers.slice();
+      if (v.models && v.models.length) spec.models = v.models.slice();
+      if (v.description) spec.description = v.description;
+      map[v.alias] = spec;
+    }
+    return map;
+  }
+
+  function resetVmodelForm() {
+    state.vmodelEditing = null;
+    $('vmodelFormTitle').textContent = 'Add virtual model';
+    $('vmodelForm').reset();
+    $('vSubmit').textContent = 'Save virtual model';
+  }
+
+  function fillVmodelForm(v) {
+    state.vmodelEditing = v.alias;
+    $('vmodelFormTitle').textContent = 'Edit virtual model: ' + v.alias;
+    $('vAlias').value = v.alias;
+    $('vPolicy').value = v.policy || '';
+    $('vProviders').value = (v.providers || []).join(', ');
+    $('vModels').value = (v.models || []).join(', ');
+    $('vDescription').value = v.description || '';
+    $('vSubmit').textContent = 'Update virtual model';
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function renderVmodelEditorList() {
+    const host = $('vmodelEditorList');
+    host.innerHTML = '';
+    if (!state.vmodels.length) {
+      host.appendChild(el('div', 'empty', 'no virtual models — the built-in shunter/auto, shunter/cheap, shunter/best apply'));
+      return;
+    }
+    const table = el('table', 'tbl');
+    const thead = el('thead');
+    const headRow = el('tr');
+    ['Alias', 'Policy', 'Providers', 'Models', 'Description', ''].forEach((label) => headRow.appendChild(el('th', null, label)));
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    const tbody = el('tbody');
+    for (const v of state.vmodels) {
+      const tr = el('tr');
+      tr.appendChild(el('td', null, v.alias));
+      tr.appendChild(el('td', null, v.policy || 'default'));
+      tr.appendChild(el('td', null, v.providers ? v.providers.join(', ') : 'all'));
+      tr.appendChild(el('td', null, v.models ? v.models.join(', ') : 'all'));
+      tr.appendChild(el('td', null, v.description || ''));
+      const actions = el('td');
+      const editButton = el('button', null, 'Edit');
+      editButton.addEventListener('click', () => fillVmodelForm(v));
+      const deleteButton = el('button', 'danger', 'Delete');
+      deleteButton.style.marginLeft = '8px';
+      deleteButton.addEventListener('click', () => deleteVmodel(v.alias));
+      actions.appendChild(editButton);
+      actions.appendChild(deleteButton);
+      tr.appendChild(actions);
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    host.appendChild(table);
+  }
+
+  async function saveVmodel(event) {
+    event.preventDefault();
+    try {
+      showError('');
+      const alias = $('vAlias').value.trim();
+      if (!alias) throw new Error('alias is required');
+      const spec = { alias };
+      const policy = $('vPolicy').value;
+      if (policy) spec.policy = policy;
+      const providers = $('vProviders').value.split(',').map((s) => s.trim()).filter(Boolean);
+      if (providers.length) spec.providers = providers;
+      const models = $('vModels').value.split(',').map((s) => s.trim()).filter(Boolean);
+      if (models.length) spec.models = models;
+      const description = $('vDescription').value.trim();
+      if (description) spec.description = description;
+
+      const editing = state.vmodelEditing;
+      state.vmodels = state.vmodels.filter((v) => v.alias !== alias && v.alias !== editing);
+      state.vmodels.push({
+        alias,
+        policy: spec.policy || null,
+        providers: spec.providers || null,
+        models: spec.models || null,
+        description: spec.description || ''
+      });
+      await api('/admin/config', { method: 'PUT', body: { virtualModels: vmodelsMap() } });
+      showOk('Virtual models saved');
+      resetVmodelForm();
+      loadProviders();
+    } catch (err) {
+      showError(err.message);
+    }
+  }
+
+  async function deleteVmodel(alias) {
+    if (!confirm('Delete virtual model "' + alias + '"?')) return;
+    state.vmodels = state.vmodels.filter((v) => v.alias !== alias);
+    try {
+      showError('');
+      await api('/admin/config', { method: 'PUT', body: { virtualModels: vmodelsMap() } });
+      showOk('Virtual model deleted: ' + alias);
+      resetVmodelForm();
+      loadProviders();
+    } catch (err) {
+      showError(err.message);
+      loadProviders();
+    }
   }
 
   function fillProviderForm(p) {
@@ -781,6 +1085,8 @@
     }
   }
   $('providerForm').addEventListener('submit', saveProvider);
+  $('vmodelForm').addEventListener('submit', saveVmodel);
+  $('vReset').addEventListener('click', resetVmodelForm);
 
   async function deleteProvider(name) {
     if (!confirm('Delete provider "' + name + '" from the config file?')) return;
@@ -863,6 +1169,20 @@
       $('sEvalTimeoutMs').value = evaluation.timeoutMs ?? 120000;
       const routing = data.routing || raw.routing || {};
       $('sDefaultPolicy').value = routing.defaultPolicy || 'pinned';
+
+      const probe = raw.probe || {};
+      $('sProbeEnabled').checked = probe.enabled !== false;
+      $('sProbeIntervalMs').value = probe.intervalMs ?? 300000;
+      const failover = raw.failover || {};
+      $('sMaxAttempts').value = failover.maxAttempts ?? 3;
+      $('sBaseCooldown').value = failover.baseCooldownMs ?? 5000;
+      $('sMaxCooldown').value = failover.maxCooldownMs ?? 300000;
+      const affinity = raw.sessionAffinity || {};
+      $('sAffinityEnabled').checked = affinity.enabled !== false;
+      $('sAffinityTtl').value = affinity.ttlMs ?? 1800000;
+      $('sAdminToken').value = '';
+      $('sClientKeys').value = '';
+
       renderSettingsSummary(data.path, raw, data.virtualModels || []);
     } catch (err) {
       showError(err.message);
@@ -926,10 +1246,31 @@
         maxTokens: Number($('sEvalMaxTokens').value) || 500,
         timeoutMs: Number($('sEvalTimeoutMs').value) || 120000
       };
-      await api('/admin/config', {
-        method: 'PUT',
-        body: { evaluation, routing: { defaultPolicy: $('sDefaultPolicy').value } }
-      });
+      const body = {
+        evaluation,
+        routing: { defaultPolicy: $('sDefaultPolicy').value },
+        probe: {
+          enabled: $('sProbeEnabled').checked,
+          intervalMs: Number($('sProbeIntervalMs').value) || 0
+        },
+        failover: {
+          maxAttempts: Number($('sMaxAttempts').value) || 1,
+          baseCooldownMs: Number($('sBaseCooldown').value) || 0,
+          maxCooldownMs: Number($('sMaxCooldown').value) || 0
+        },
+        sessionAffinity: {
+          enabled: $('sAffinityEnabled').checked,
+          ttlMs: Number($('sAffinityTtl').value) || 0
+        }
+      };
+      const adminToken = $('sAdminToken').value.trim();
+      const clientKeys = $('sClientKeys').value.split('\n').map((line) => line.trim()).filter(Boolean);
+      if (adminToken || clientKeys.length) {
+        body.auth = {};
+        if (adminToken) body.auth.adminToken = adminToken;
+        if (clientKeys.length) body.auth.clientKeys = clientKeys;
+      }
+      await api('/admin/config', { method: 'PUT', body });
       showOk('Settings saved');
       loadSettings();
     } catch (err) {

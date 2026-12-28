@@ -28,6 +28,7 @@
   },
   "scripts": {
     "start": "node src/index.js",
+    "check": "for f in src/*.js src/*/*.js; do node --check \"$f\" || exit 1; done",
     "test": "node --test test/*.test.js"
   },
   "keywords": ["llm", "gateway", "router", "openai", "anthropic", "failover", "proxy", "ai"],

@@ -103,6 +103,29 @@ test('notices tool-call requests', () => {
   assert.ok(profile.signals.includes('tools'));
 });
 
+test('reports complexity, confidence and a token estimate', () => {
+  const chat = analyze({ messages: [{ role: 'user', content: 'hello there' }] }, 'openai');
+  assert.equal(chat.confidence, 0.3);
+  assert.ok(chat.complexity < 0.1, `plain chat should be low complexity, got ${chat.complexity}`);
+  assert.equal(chat.estInputTokens, Math.ceil(chat.textChars / 4));
+
+  const hard = analyze(
+    {
+      messages: [
+        {
+          role: 'user',
+          content:
+            '```js\nfunction f() { return 1; }\n```\nSolve 2+2*3 and explain step-by-step why operator precedence matters, prove that it holds and analyze the trade-offs.'
+        }
+      ]
+    },
+    'openai'
+  );
+  assert.ok(hard.complexity > 0.4, `hard task should be high complexity, got ${hard.complexity}`);
+  assert.ok(hard.confidence > 0.9, `many signals should be high confidence, got ${hard.confidence}`);
+  assert.equal(hard.estInputTokens, Math.ceil(hard.textChars / 4));
+});
+
 test('handles non-array / malformed bodies without throwing', () => {
   const profile = analyze(null, 'openai');
   assert.deepEqual(profile.weights, { code: 0, math: 0, reasoning: 0, longform: 0, chat: 1, vision: 0 });

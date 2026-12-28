@@ -96,5 +96,25 @@ export function analyze(parsedBody, protocol) {
   if (hits === 0) weights.chat = 1;
   else weights.chat = 0.25;
 
-  return { weights, signals, textChars: text.length };
+  // Rough token estimate (~4 chars/token). Good enough for cost thresholds;
+  // never pretend to be exact.
+  const estInputTokens = Math.ceil(text.length / 4);
+
+  // Complexity blends how "hard" the detected capabilities are, how much
+  // context there is, and how many signals fired. Plain chat stays near 0 so
+  // `economic` keeps picking the cheapest model; code/math/reasoning pushes it
+  // up so `economic` requires a stronger candidate.
+  const hard = (weights.code + weights.math + weights.reasoning + weights.vision) / 4;
+  const lengthScore = Math.min(1, text.length / 8000);
+  const signalScore = Math.min(1, hits / 3);
+  const complexity = Math.min(1, 0.5 * hard + 0.3 * lengthScore + 0.2 * signalScore);
+
+  // Confidence in the classification. No signal means we cannot say much, so
+  // `smart` treats it as low-confidence and falls back to price.
+  const confidence =
+    hits === 0
+      ? 0.3
+      : Math.min(1, 0.5 + 0.15 * hits + 0.1 * Math.min(1, text.length / 2000));
+
+  return { weights, signals, textChars: text.length, estInputTokens, complexity, confidence };
 }

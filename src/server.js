@@ -23,8 +23,16 @@ function readDashboardHtml() {
 }
 
 // PUT /admin/config only touches hot-applicable runtime settings; providers
-// and credentials have their own endpoints.
-const PATCHABLE_CONFIG_KEYS = new Set(['evaluation', 'routing']);
+// and per-key credentials have their own endpoints.
+const PATCHABLE_CONFIG_KEYS = new Set([
+  'evaluation',
+  'routing',
+  'auth',
+  'probe',
+  'failover',
+  'sessionAffinity',
+  'virtualModels'
+]);
 
 const GENERATION_ROUTES = new Map([
   ['/v1/chat/completions', 'openai'],
@@ -298,23 +306,34 @@ export function createGateway(rawConfig, opts = {}) {
 
       if (path === '/admin/config' && method === 'PUT') {
         if (!state.configPath) {
+          log.warn('config update rejected: no config file', { reqId });
           sendJson(res, 501, { ok: false, error: 'config management requires a config file (start with SHUNTER_CONFIG)' });
           return;
         }
         let body;
         try {
           body = JSON.parse((await readBody(req, state.config.limits.maxBodyBytes)).toString('utf8') || '{}');
-        } catch {
+        } catch (err) {
+          log.warn('config update rejected: body is not valid JSON', { reqId, error: err.message });
           sendJson(res, 400, { ok: false, error: 'request body is not valid JSON' });
           return;
         }
         if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          log.warn('config update rejected: patch is not a JSON object', {
+            reqId,
+            type: Array.isArray(body) ? 'array' : typeof body
+          });
           sendJson(res, 400, { ok: false, error: 'config patch must be a JSON object' });
           return;
         }
         const keys = Object.keys(body);
         const unsupported = keys.filter((key) => !PATCHABLE_CONFIG_KEYS.has(key));
         if (unsupported.length) {
+          log.warn('config update rejected: unsupported keys', {
+            reqId,
+            unsupported,
+            patchable: [...PATCHABLE_CONFIG_KEYS]
+          });
           sendJson(res, 400, {
             ok: false,
             error: `unsupported config keys: ${unsupported.join(', ')} (patchable: ${[...PATCHABLE_CONFIG_KEYS].join(', ')})`
@@ -322,6 +341,7 @@ export function createGateway(rawConfig, opts = {}) {
           return;
         }
         if (!keys.length) {
+          log.warn('config update rejected: empty patch', { reqId });
           sendJson(res, 400, { ok: false, error: 'empty config patch' });
           return;
         }
@@ -330,6 +350,24 @@ export function createGateway(rawConfig, opts = {}) {
             for (const key of keys) {
               const incoming = body[key];
               const existing = raw[key];
+              if (key === 'auth') {
+                // Masked secrets round-trip safely: the UI never sees real
+                // tokens, so "***masked***" means "keep the stored value".
+                const prev = existing && typeof existing === 'object' ? existing : {};
+                const nextAuth = { ...prev, ...(incoming && typeof incoming === 'object' ? incoming : {}) };
+                if (nextAuth.adminToken === '***masked***') nextAuth.adminToken = prev.adminToken;
+                if (Array.isArray(nextAuth.clientKeys) && nextAuth.clientKeys.includes('***masked***')) {
+                  nextAuth.clientKeys = prev.clientKeys || [];
+                }
+                raw.auth = nextAuth;
+                continue;
+              }
+              // virtualModels is edited as a full map (add/remove/rebind), so
+              // replace rather than merge.
+              if (key === 'virtualModels') {
+                raw.virtualModels = incoming;
+                continue;
+              }
               const merge =
                 incoming && typeof incoming === 'object' && !Array.isArray(incoming) &&
                 existing && typeof existing === 'object' && !Array.isArray(existing);
@@ -341,15 +379,65 @@ export function createGateway(rawConfig, opts = {}) {
           router.reload(next);
           healthMonitor.config = next;
           log.info('config updated via admin API', {
+            reqId,
             method,
+            path: state.configPath,
             keys,
             providers: next.providers.length
           });
           sendJson(res, 200, {
             ok: true,
             evaluation: next.evaluation,
-            routing: next.routing
+            routing: next.routing,
+            auth: {
+              adminToken: next.auth.adminToken ? '***masked***' : '',
+              clientKeys: next.auth.clientKeys.map(() => '***masked***')
+            },
+            probe: next.probe,
+            failover: next.failover,
+            sessionAffinity: next.sessionAffinity,
+            virtualModels: next.virtualModels
           });
+        } catch (err) {
+          // Covers validation errors, unreadable config files, and write
+          // failures (tmp/rename): persist the exact cause for postmortems.
+          log.error('config update failed', {
+            reqId,
+            path: state.configPath,
+            keys,
+            error: err.message,
+            stack: err?.stack
+          });
+          sendJson(res, 400, { ok: false, error: err.message });
+        }
+        return;
+      }
+
+      const keyMatch = path.match(/^\/admin\/providers\/([^/]+)\/keys\/([^/]+)$/);
+      if (keyMatch && method === 'DELETE') {
+        if (!state.configPath) {
+          sendJson(res, 501, { ok: false, error: 'config management requires a config file (start with SHUNTER_CONFIG)' });
+          return;
+        }
+        const providerName = decodeURIComponent(keyMatch[1]);
+        const keyId = decodeURIComponent(keyMatch[2]);
+        try {
+          const { config: next } = saveRawConfig(state.configPath, (raw) => {
+            const provider = (raw.providers || []).find((p) => p && p.name === providerName);
+            if (!provider) throw new Error(`unknown provider: ${providerName}`);
+            const before = (provider.keys || []).length;
+            provider.keys = (provider.keys || []).filter((k) => {
+              const id = typeof k.id === 'string' && k.id ? k.id : `${providerName}-${(provider.keys || []).indexOf(k) + 1}`;
+              return id !== keyId;
+            });
+            if (provider.keys.length === before) throw new Error(`unknown key: ${providerName}/${keyId}`);
+            return raw;
+          });
+          state.config = next;
+          router.reload(next);
+          healthMonitor.config = next;
+          log.info('provider key deleted via admin API', { provider: providerName, key: keyId });
+          sendJson(res, 200, { ok: true, provider: providerName, key: keyId });
         } catch (err) {
           sendJson(res, 400, { ok: false, error: err.message });
         }
@@ -434,10 +522,13 @@ export function createGateway(rawConfig, opts = {}) {
           return;
         }
         const protocol = body.protocol === 'anthropic' ? 'anthropic' : 'openai';
-        const vmodel = state.config.virtualModels.find((v) => v.alias === model);
-        const candidates = vmodel
-          ? router.virtualCandidates(vmodel, protocol)
-          : router.resolve(protocol, model).candidates;
+        const explicit = router.resolveExplicit(protocol, model, { cross: true });
+        const vmodel = explicit ? null : state.config.virtualModels.find((v) => v.alias === model);
+        const candidates = explicit
+          ? explicit.candidates
+          : vmodel
+            ? router.virtualCandidates(vmodel, protocol)
+            : router.resolve(protocol, model).candidates;
         if (!candidates.length) {
           sendJson(res, 404, { ok: false, error: `model not found: ${model}` });
           return;

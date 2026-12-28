@@ -2,6 +2,10 @@
 
 **自托管的 AI 网关：根据每个请求的任务内容，自动分配合适的供应商与模型。**
 
+[![CI](https://github.com/xtwyb/shunter/actions/workflows/ci.yml/badge.svg)](https://github.com/xtwyb/shunter/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Node](https://img.shields.io/badge/node-%3E%3D20-green.svg)](./package.json)
+
 [English](./README.md) | [简体中文](./README.zh-CN.md)
 
 ---
@@ -30,6 +34,8 @@ cp config.example.json config.json
 export OPENAI_API_KEY_1=sk-... DEEPSEEK_API_KEY=sk-... ANTHROPIC_API_KEY=sk-ant-...
 npm start            # node src/index.js --config config.json
 ```
+
+示例配置内置了三个虚拟模型：`shunter/auto`（smart）、`shunter/cheap`（economic）、`shunter/best`（best）。保留该段或声明你自己的；虚拟模型必须先在配置里定义才存在。
 
 任意 OpenAI 兼容客户端指向 `http://127.0.0.1:8787/v1`：
 
@@ -111,7 +117,7 @@ score = Σ (能力[信号] × 权重[信号]) / 混合_$每百万
 
 ## 可靠性，开箱即用
 
-- **Key 池故障切换：** 5xx / 429 / 401 / 网络错误即刻切到下一个 Key，指数退避冷却，尊重 `Retry-After`。
+- **Key 池故障切换：** 5xx / 429 / 401 / 403 / 网络错误即刻切到下一个 Key，指数退避冷却，尊重 `Retry-After`。
 - **主动健康探测：** 请求失败与后台巡检会按各自原生协议探测每个 Key；失效 Key 自动冷却、自动恢复。
 - **会话亲和：** 进行中的会话固定在相同供应商/模型/Key 上，上下文与格式不会中途跳变。
 - **负载均衡：** 新会话选负载最轻的 Key（在途请求 → 近 60s 速率 → 最久未用），支持主备 Key 优先级分层。
@@ -125,7 +131,11 @@ score = Σ (能力[信号] × 权重[信号]) / 混合_$每百万
 - **Providers** —— 从预设注册表添加/编辑供应商，读取时 Key 掩码、原子写回配置文件（无需重启）
 - **Routing** —— 任务感知路由预览
 
-无界面场景用 `GET /admin/config`、`POST /admin/providers`、`DELETE /admin/providers/:name`、`POST /admin/routing/preview`、`POST /admin/reload`、`GET /admin/stats`，用 `auth.adminToken` 保护。
+无界面场景用 `GET /admin/config`、`POST /admin/providers`、`DELETE /admin/providers/:name`、`POST /admin/routing/preview`、`POST /admin/reload`、`GET /admin/stats`、`GET /admin/usage`，用 `auth.adminToken` 保护。
+
+**离线评测（默认关闭）。** 在配置中打开 `"evaluation": { "enabled": true }` 后，`POST /admin/eval` 会用内置题目集对存活候选实测打分并持久化（`GET /admin/eval/results` 查看）。判卷是确定性的，单次只消耗几百 token，成本可忽略；标记为 `source: "measured"` 的分数会在内置表中优先采用。
+
+**基准同步。** `POST /admin/sync-benchmarks` 按你声明的 `benchmarks.sources`（URL + 字段映射）刷新公开基准快照，实测过的模型不会被覆盖。两个功能默认都不启用，不打开就不会产生任何真实调用。
 
 ## 配置
 
@@ -141,6 +151,9 @@ score = Σ (能力[信号] × 权重[信号]) / 混合_$每百万
 | `providers[].urlModel` | 模型放 URL 的端点：`.../models/{model}/invoke` |
 | `virtualModels` | 虚拟别名 + 按模型策略 |
 | `routing` | 默认策略 + 按别名策略 |
+| `pricing` / `capabilityTable` / `benchmarkTable` | 覆盖内置价格与能力表 |
+| `evaluation` | 可选的离线评测（`enabled`、`maxTokens`、`timeoutMs`） |
+| `benchmarks` | `/admin/sync-benchmarks` 的基准数据源（`sources`、`syncIntervalMs`） |
 | `failover` / `probe` / `sessionAffinity` / `usage` | 可靠性与可观测性参数（默认即合理） |
 
 完整示例：[`config.example.json`](./config.example.json)。
@@ -152,7 +165,7 @@ score = Σ (能力[信号] × 权重[信号]) / 混合_$每百万
 - **改进路由器：** 分析器与策略位于 [`src/analyzer.js`](./src/analyzer.js) 与 [`src/strategy/`](./src/strategy/)——纯函数、全单测、易于推理。
 
 ```bash
-npm test    # 86 个测试，node --test，零外部 dev 依赖
+npm test    # 100 个测试，node --test，零外部 dev 依赖
 ```
 
 ## 许可证

@@ -115,7 +115,7 @@ export class Router {
     return { candidates, matched: exact.length ? 'exact' : wildcard.length ? 'wildcard' : 'none' };
   }
 
-  // Virtual models ("shunter/smart" etc): the candidate pool spans every
+  // Virtual models ("shunter/auto" etc): the candidate pool spans every
   // model of the allowed providers (or an explicit model list). The strategy
   // layer then orders the pool per request.
   virtualCandidates(vmodel, protocol) {

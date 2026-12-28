@@ -36,6 +36,17 @@
       "description": "always the highest-scoring model"
     }
   },
+  "pricing": {
+    "my-finetune": { "input": 1.0, "output": 2.0 }
+  },
+  "capabilityTable": {
+    "my-finetune": { "code": 80, "math": 70, "reasoning": 75, "longform": 82, "chat": 80, "vision": 0 }
+  },
+  "benchmarkTable": {
+    "my-finetune": 78
+  },
+  "evaluation": { "enabled": false, "maxTokens": 500, "timeoutMs": 120000 },
+  "benchmarks": { "syncIntervalMs": 0, "sources": [] },
   "providers": [
     {
       "name": "openai",

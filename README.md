@@ -2,7 +2,7 @@
 
 **Self-hosted AI gateway that routes each request to the right provider and model — automatically.**
 
-[![CI](https://github.com/shunter-ai/shunter/actions/workflows/ci.yml/badge.svg)](./.github/workflows/ci.yml)
+[![CI](https://github.com/xtwyb/shunter/actions/workflows/ci.yml/badge.svg)](https://github.com/xtwyb/shunter/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-green.svg)](./package.json)
 
@@ -34,6 +34,8 @@ cp config.example.json config.json
 export OPENAI_API_KEY_1=sk-... DEEPSEEK_API_KEY=sk-... ANTHROPIC_API_KEY=sk-ant-...
 npm start            # node src/index.js --config config.json
 ```
+
+The example config defines the virtual models `shunter/auto` (smart), `shunter/cheap` (economic) and `shunter/best` (best). Keep that block or declare your own; a virtual model only exists once it is configured.
 
 Point any OpenAI-compatible client at `http://127.0.0.1:8787/v1`:
 
@@ -115,7 +117,7 @@ Any OpenAI-compatible endpoint works even without a preset — `protocol`, `base
 
 ## Reliability, built in
 
-- **Key-pool failover:** 5xx / 429 / 401 / network errors trigger instant switch to the next key with exponential backoff cooldowns; `Retry-After` respected.
+- **Key-pool failover:** 5xx / 429 / 401 / 403 / network errors trigger instant switch to the next key with exponential backoff cooldowns; `Retry-After` respected.
 - **Active health probing:** failed requests and a background sweep probe every key in its native protocol; dead keys cool down and recover automatically.
 - **Session affinity:** an ongoing conversation stays on the same provider/model/key so context and formatting don't jump mid-thread.
 - **Load balancing:** new sessions pick the least-loaded key (in-flight → 60s rate → least-recently-used), with priority tiers for primary/backup keys.
@@ -129,7 +131,11 @@ Shunter ships a built-in dark-mode dashboard at `/dashboard`:
 - **Providers** — add/edit providers from the preset registry, keys masked on read, persisted atomically to your config file (no restart)
 - **Routing** — task-aware routing preview per prompt
 
-Headless? `GET /admin/config`, `POST /admin/providers`, `DELETE /admin/providers/:name`, `POST /admin/routing/preview`, `POST /admin/reload`, `GET /admin/stats` — protect them with `auth.adminToken`.
+Headless? `GET /admin/config`, `POST /admin/providers`, `DELETE /admin/providers/:name`, `POST /admin/routing/preview`, `POST /admin/reload`, `GET /admin/stats`, `GET /admin/usage` — protect them with `auth.adminToken`.
+
+**Offline evaluation (opt-in).** Flip `"evaluation": { "enabled": true }` in the config, then `POST /admin/eval` runs the built-in prompt suite against live candidates and persists per-provider scores (`GET /admin/eval/results`). Grading is deterministic and bounded to a few hundred tokens per run, so the cost stays negligible. Scores marked `source: "measured"` take precedence in the built-in tables.
+
+**Benchmark sync.** `POST /admin/sync-benchmarks` refreshes the headline benchmark snapshot from the `benchmarks.sources` you declare (URL + field mapping); measured models are never overwritten. Both features are off by default and never spend tokens unless you turn them on.
 
 ## Configuration
 
@@ -145,6 +151,9 @@ Config is a single JSON file (`SHUNTER_CONFIG` or `--config`), with `${ENV_VAR}`
 | `providers[].urlModel` | for endpoints that take the model in the URL: `.../models/{model}/invoke` |
 | `virtualModels` | virtual aliases + per-model policy |
 | `routing` | default policy + per-alias policies |
+| `pricing` / `capabilityTable` / `benchmarkTable` | global overrides for the built-in price and capability tables |
+| `evaluation` | opt-in offline evaluation (`enabled`, `maxTokens`, `timeoutMs`) |
+| `benchmarks` | headline-score sources for `/admin/sync-benchmarks` (`sources`, `syncIntervalMs`) |
 | `failover` / `probe` / `sessionAffinity` / `usage` | reliability & observability knobs (sensible defaults) |
 
 Full annotated sample: [`config.example.json`](./config.example.json).
@@ -156,7 +165,7 @@ Full annotated sample: [`config.example.json`](./config.example.json).
 - **Improve the router:** the analyzer and policies live in [`src/analyzer.js`](./src/analyzer.js) and [`src/strategy/`](./src/strategy/) — pure functions, fully unit-tested, easy to reason about.
 
 ```bash
-npm test    # 86 tests, node --test, zero external devDeps
+npm test    # 100 tests, node --test, zero external devDeps
 ```
 
 ## License

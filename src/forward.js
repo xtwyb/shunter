@@ -6,7 +6,7 @@ import { convertRequest, convertResponse, makeStreamConverter, convertErrorRespo
 import { resolvePolicy, planRouting } from './strategy/index.js';
 import { log } from './log.js';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const ERROR_BODY_CAP = 64 * 1024;
 const RETRY_AFTER_CAP_MS = 3_600_000;
 

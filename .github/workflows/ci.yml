@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [shunter, main, master]
+    branches: [shunter, main]
   pull_request:
 
 jobs:
@@ -16,4 +16,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
+      - name: Verify required data files are tracked
+        run: git ls-files --error-unmatch src/data/providers.js src/data/pricing.js src/data/benchmarks.js
       - run: npm test

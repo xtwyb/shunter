@@ -10,6 +10,22 @@
   "bin": {
     "shunter": "src/index.js"
   },
+  "files": [
+    "src/",
+    "public/",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE",
+    "config.example.json"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xtwyb/shunter.git"
+  },
+  "homepage": "https://github.com/xtwyb/shunter#readme",
+  "bugs": {
+    "url": "https://github.com/xtwyb/shunter/issues"
+  },
   "scripts": {
     "start": "node src/index.js",
     "test": "node --test test/*.test.js"

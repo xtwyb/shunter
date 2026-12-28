@@ -28,6 +28,44 @@ test('detect code, math and reasoning signals', () => {
   assert.equal(profile.weights.chat, 0.25);
 });
 
+test('detect code asks written in prose', () => {
+  const prompts = [
+    'write a python quicksort',
+    'implement a binary search in Rust',
+    'fix this bug: TypeError cannot read property of undefined',
+    'refactor the auth module',
+    '帮我用 Python 写一个快速排序',
+    '写一个链表反转的代码'
+  ];
+  for (const content of prompts) {
+    const profile = analyze({ messages: [{ role: 'user', content }] }, 'openai');
+    assert.equal(profile.weights.code, 1, `expected code signal for: ${content}`);
+    assert.ok(profile.signals.includes('code'));
+  }
+});
+
+test('detect CS vocabulary without an explicit ask', () => {
+  const profile = analyze(
+    { messages: [{ role: 'user', content: 'explain the difference between a linked list and a binary tree' }] },
+    'openai'
+  );
+  assert.equal(profile.weights.code, 1);
+});
+
+test('leave ordinary prose as chat', () => {
+  const prompts = [
+    'write a short poem about autumn',
+    'tell me a story about a trip to japan',
+    'what is the weather like today?',
+    '给我讲讲今天的新闻'
+  ];
+  for (const content of prompts) {
+    const profile = analyze({ messages: [{ role: 'user', content }] }, 'openai');
+    assert.equal(profile.weights.code, 0, `did not expect code signal for: ${content}`);
+    assert.equal(profile.weights.chat, 1);
+  }
+});
+
 test('detect vision from multimodal openai content blocks', () => {
   const profile = analyze(
     { messages: [{ role: 'user', content: [{ type: 'text', text: 'what is this?' }, { type: 'image_url' }] }] },

@@ -3,7 +3,13 @@
 // dependency-free and cheap — good enough to rank candidates, and always
 // overridable by an operator's own data.
 
-const CODE_RE = /```|function\s|def\s|class\s+\w|import\s+\w|require\(|SELECT\s+.*\s+FROM|<\/?[a-z]+>|npm\s|pip\s|git\s+|api\.|interface\s|const\s+\w+\s*=/i;
+// Literal code: fenced blocks, declarations/statements, file extensions.
+const CODE_SYNTAX_RE = /```|function\s|def\s+\w+\s*\(|class\s+\w|import\s+\w|require\(|SELECT\s+.*\s+FROM|<\/?[a-z]+>|npm\s|pip\s|git\s+|interface\s|const\s+\w+\s*=|let\s+\w+\s*=|#include|public\s+(?:static|class|void)|console\.log|printf\(|=>|\b[\w-]+\.(?:py|js|ts|go|java|c|cpp|rs|sh|rb|php)\b|\bDockerfile\b|package\.json/i;
+// Task asks without code in them: a build/debug verb followed by a code
+// artefact or language, e.g. "write a python quicksort".
+const CODE_TASK_RE = /(?:\b(?:write|implement|build|create|generate|refactor|debug|fix|optimi[sz]e|review|convert|port)\b|写|编写|实现|生成|重构|调试|修复|优化)[^.。\n]{0,40}?(?:\b(?:code|function|script|program|algorithm|snippet|class|module|api|endpoint|query|regex|tests?|unit test|bug|stack trace|compiler|parser|cli|app|python|java|javascript|typescript|golang|rust|ruby|php|swift|kotlin|scala|sql|html|css|react|vue|django|flask|pandas|numpy|node\.?js)\b|代码|函数|脚本|程序|算法|单元测试|正则|排序|递归|链表|二叉树|接口)/i;
+// Unambiguous CS vocabulary, even when no verb is present.
+const CODE_TERM_RE = /quicksort|merge sort|bubble sort|binary search|linked list|hash (?:map|table)|binary tree|fibonacci|时间复杂度|快速排序|归并排序|冒泡排序|二分查找|链表|二叉树/i;
 const MATH_RE = /\d+\s*[+\-*/^%]\s*\d|integral|derivative|matrix|eigen|equation|proof|theorem|probability|calculus|linear algebra|微积分|矩阵|方程|证明/i;
 const REASONING_RE = /step[- ]by[- ]step|reason about|why\s+does|explain why|analyze|trade[- ]?off|root cause|derive|prove that|逐步|分析|推演|为什么/i;
 const VISION_HINT_RE = /image|picture|photo|screenshot|diagram|chart in|图片|截图/i;
@@ -56,7 +62,7 @@ export function analyze(parsedBody, protocol) {
   const weights = { code: 0, math: 0, reasoning: 0, longform: 0, chat: 0, vision: 0 };
   let hits = 0;
 
-  if (CODE_RE.test(text)) {
+  if (CODE_SYNTAX_RE.test(text) || CODE_TASK_RE.test(text) || CODE_TERM_RE.test(text)) {
     weights.code = 1;
     signals.push('code');
     hits++;

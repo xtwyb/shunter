@@ -126,6 +126,10 @@ export function normalizeConfig(raw) {
     throw configError('usage.file must be a string (empty string keeps usage in memory only)');
   }
 
+  if (evaluation.enabled !== undefined && typeof evaluation.enabled !== 'boolean') {
+    throw configError('evaluation.enabled must be a boolean');
+  }
+
   const host = listen.host ?? DEFAULTS.listen.host;
   if (typeof host !== 'string' || !host) throw configError('listen.host must be a non-empty string');
   const port = Number(listen.port ?? DEFAULTS.listen.port);
@@ -406,6 +410,34 @@ export function normalizeConfig(raw) {
       models: spec.models ? [...spec.models] : null,
       description: spec.description ?? ''
     });
+  }
+
+  // Built-in triple: a config without a virtualModels block still gets the
+  // "just works" aliases. Declaring any virtual model replaces the defaults.
+  if (config.virtualModels.length === 0) {
+    config.virtualModels.push(
+      {
+        alias: 'shunter/auto',
+        policy: 'smart',
+        providers: null,
+        models: null,
+        description: 'best capability-per-dollar for the detected task'
+      },
+      {
+        alias: 'shunter/cheap',
+        policy: 'economic',
+        providers: null,
+        models: null,
+        description: 'cheapest live candidate'
+      },
+      {
+        alias: 'shunter/best',
+        policy: 'best',
+        providers: null,
+        models: null,
+        description: 'highest benchmark score'
+      }
+    );
   }
 
   return config;

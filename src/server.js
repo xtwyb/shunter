@@ -22,6 +22,10 @@ function readDashboardHtml() {
   }
 }
 
+// PUT /admin/config only touches hot-applicable runtime settings; providers
+// and credentials have their own endpoints.
+const PATCHABLE_CONFIG_KEYS = new Set(['evaluation', 'routing']);
+
 const GENERATION_ROUTES = new Map([
   ['/v1/chat/completions', 'openai'],
   ['/v1/completions', 'openai'],
@@ -282,10 +286,72 @@ export function createGateway(rawConfig, opts = {}) {
               docs: PRESETS[name].docs || ''
             })),
             strategies: listStrategies(),
-            virtualModels: state.config.virtualModels
+            virtualModels: state.config.virtualModels,
+            evaluation: state.config.evaluation,
+            routing: state.config.routing
           });
         } catch (err) {
           sendJson(res, 500, { ok: false, error: err.message });
+        }
+        return;
+      }
+
+      if (path === '/admin/config' && method === 'PUT') {
+        if (!state.configPath) {
+          sendJson(res, 501, { ok: false, error: 'config management requires a config file (start with SHUNTER_CONFIG)' });
+          return;
+        }
+        let body;
+        try {
+          body = JSON.parse((await readBody(req, state.config.limits.maxBodyBytes)).toString('utf8') || '{}');
+        } catch {
+          sendJson(res, 400, { ok: false, error: 'request body is not valid JSON' });
+          return;
+        }
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          sendJson(res, 400, { ok: false, error: 'config patch must be a JSON object' });
+          return;
+        }
+        const keys = Object.keys(body);
+        const unsupported = keys.filter((key) => !PATCHABLE_CONFIG_KEYS.has(key));
+        if (unsupported.length) {
+          sendJson(res, 400, {
+            ok: false,
+            error: `unsupported config keys: ${unsupported.join(', ')} (patchable: ${[...PATCHABLE_CONFIG_KEYS].join(', ')})`
+          });
+          return;
+        }
+        if (!keys.length) {
+          sendJson(res, 400, { ok: false, error: 'empty config patch' });
+          return;
+        }
+        try {
+          const { config: next } = saveRawConfig(state.configPath, (raw) => {
+            for (const key of keys) {
+              const incoming = body[key];
+              const existing = raw[key];
+              const merge =
+                incoming && typeof incoming === 'object' && !Array.isArray(incoming) &&
+                existing && typeof existing === 'object' && !Array.isArray(existing);
+              raw[key] = merge ? { ...existing, ...incoming } : incoming;
+            }
+            return raw;
+          });
+          state.config = next;
+          router.reload(next);
+          healthMonitor.config = next;
+          log.info('config updated via admin API', {
+            method,
+            keys,
+            providers: next.providers.length
+          });
+          sendJson(res, 200, {
+            ok: true,
+            evaluation: next.evaluation,
+            routing: next.routing
+          });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err.message });
         }
         return;
       }

@@ -35,7 +35,7 @@ export OPENAI_API_KEY_1=sk-... DEEPSEEK_API_KEY=sk-... ANTHROPIC_API_KEY=sk-ant-
 npm start            # node src/index.js --config config.json
 ```
 
-示例配置内置了三个虚拟模型：`shunter/auto`（smart）、`shunter/cheap`（economic）、`shunter/best`（best）。保留该段或声明你自己的；虚拟模型必须先在配置里定义才存在。
+三个虚拟模型 `shunter/auto`（smart）、`shunter/cheap`（economic）、`shunter/best`（best）为内置能力——不写 `virtualModels` 也可直接使用。声明该段可覆盖默认或追加自定义别名。
 
 任意 OpenAI 兼容客户端指向 `http://127.0.0.1:8787/v1`：
 
@@ -127,11 +127,13 @@ score = Σ (能力[信号] × 权重[信号]) / 混合_$每百万
 
 内置深色管理台位于 `/dashboard`：
 
-- **Overview** —— 用量时序、分维度统计、Key 健康面板
+- **Overview** —— Key 健康面板
+- **Usage** —— 用量时序与分维度统计
 - **Providers** —— 从预设注册表添加/编辑供应商，读取时 Key 掩码、原子写回配置文件（无需重启）
 - **Routing** —— 任务感知路由预览
+- **Settings** —— 评测开关与默认路由策略（写回配置文件）
 
-无界面场景用 `GET /admin/config`、`POST /admin/providers`、`DELETE /admin/providers/:name`、`POST /admin/routing/preview`、`POST /admin/reload`、`GET /admin/stats`、`GET /admin/usage`，用 `auth.adminToken` 保护。
+无界面场景用 `GET`/`PUT /admin/config`、`POST /admin/providers`、`DELETE /admin/providers/:name`、`POST /admin/routing/preview`、`POST /admin/reload`、`GET /admin/stats`、`GET /admin/usage`，用 `auth.adminToken` 保护。
 
 **离线评测（默认关闭）。** 在配置中打开 `"evaluation": { "enabled": true }` 后，`POST /admin/eval` 会用内置题目集对存活候选实测打分并持久化（`GET /admin/eval/results` 查看）。判卷是确定性的，单次只消耗几百 token，成本可忽略；标记为 `source: "measured"` 的分数会在内置表中优先采用。
 
@@ -149,7 +151,7 @@ score = Σ (能力[信号] × 权重[信号]) / 混合_$每百万
 | `providers[].preset` | 继承预设注册表条目，可随意覆盖 `models`、`baseUrl`、`headers`、`query`、`cost`、`authStyle` |
 | `providers[].models` | 别名 → 上游模型映射（`"*": "*"` = 原样透传） |
 | `providers[].urlModel` | 模型放 URL 的端点：`.../models/{model}/invoke` |
-| `virtualModels` | 虚拟别名 + 按模型策略 |
+| `virtualModels` | 虚拟别名 + 按模型策略（不配置时内置三件套） |
 | `routing` | 默认策略 + 按别名策略 |
 | `pricing` / `capabilityTable` / `benchmarkTable` | 覆盖内置价格与能力表 |
 | `evaluation` | 可选的离线评测（`enabled`、`maxTokens`、`timeoutMs`） |

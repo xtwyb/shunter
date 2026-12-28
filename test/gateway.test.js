@@ -443,7 +443,7 @@ test('lists model aliases on /v1/models', async () => {
     const json = await resp.json();
     assert.deepEqual(
       json.data.map((m) => m.id),
-      ['a', 'b']
+      ['a', 'b', 'shunter/auto', 'shunter/best', 'shunter/cheap']
     );
   } finally {
     await gw.close();

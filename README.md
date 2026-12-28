@@ -35,7 +35,7 @@ export OPENAI_API_KEY_1=sk-... DEEPSEEK_API_KEY=sk-... ANTHROPIC_API_KEY=sk-ant-
 npm start            # node src/index.js --config config.json
 ```
 
-The example config defines the virtual models `shunter/auto` (smart), `shunter/cheap` (economic) and `shunter/best` (best). Keep that block or declare your own; a virtual model only exists once it is configured.
+The virtual models `shunter/auto` (smart), `shunter/cheap` (economic) and `shunter/best` (best) are built in — they exist even when `virtualModels` is omitted. Declare the block to override them, or add your own aliases.
 
 Point any OpenAI-compatible client at `http://127.0.0.1:8787/v1`:
 
@@ -127,11 +127,13 @@ Any OpenAI-compatible endpoint works even without a preset — `protocol`, `base
 
 Shunter ships a built-in dark-mode dashboard at `/dashboard`:
 
-- **Overview** — usage time series, per-dimension stats, key health panel
+- **Overview** — key health panel
+- **Usage** — usage time series and per-dimension stats
 - **Providers** — add/edit providers from the preset registry, keys masked on read, persisted atomically to your config file (no restart)
 - **Routing** — task-aware routing preview per prompt
+- **Settings** — evaluation switch and default routing policy (persisted to the config file)
 
-Headless? `GET /admin/config`, `POST /admin/providers`, `DELETE /admin/providers/:name`, `POST /admin/routing/preview`, `POST /admin/reload`, `GET /admin/stats`, `GET /admin/usage` — protect them with `auth.adminToken`.
+Headless? `GET`/`PUT /admin/config`, `POST /admin/providers`, `DELETE /admin/providers/:name`, `POST /admin/routing/preview`, `POST /admin/reload`, `GET /admin/stats`, `GET /admin/usage` — protect them with `auth.adminToken`.
 
 **Offline evaluation (opt-in).** Flip `"evaluation": { "enabled": true }` in the config, then `POST /admin/eval` runs the built-in prompt suite against live candidates and persists per-provider scores (`GET /admin/eval/results`). Grading is deterministic and bounded to a few hundred tokens per run, so the cost stays negligible. Scores marked `source: "measured"` take precedence in the built-in tables.
 
@@ -149,7 +151,7 @@ Config is a single JSON file (`SHUNTER_CONFIG` or `--config`), with `${ENV_VAR}`
 | `providers[].preset` | inherit a provider registry entry; override `models`, `baseUrl`, `headers`, `query`, `cost`, `authStyle` freely |
 | `providers[].models` | alias → upstream model map (`"*": "*"` = passthrough) |
 | `providers[].urlModel` | for endpoints that take the model in the URL: `.../models/{model}/invoke` |
-| `virtualModels` | virtual aliases + per-model policy |
+| `virtualModels` | virtual aliases + per-model policy (built-in triple when omitted) |
 | `routing` | default policy + per-alias policies |
 | `pricing` / `capabilityTable` / `benchmarkTable` | global overrides for the built-in price and capability tables |
 | `evaluation` | opt-in offline evaluation (`enabled`, `maxTokens`, `timeoutMs`) |

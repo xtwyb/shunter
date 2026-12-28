@@ -145,8 +145,136 @@ test('admin config API requires a config file', async () => {
   try {
     const resp = await fetch(`${gw.url}/admin/config`);
     assert.equal(resp.status, 501);
+    const put = await fetch(`${gw.url}/admin/config`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ evaluation: { enabled: true } })
+    });
+    assert.equal(put.status, 501);
   } finally {
     await gw.close();
+  }
+});
+
+test('built-in virtual models exist when the config declares none', async () => {
+  const cheapUpstream = await startMockUpstream((record, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(openaiCompletion(record.body)));
+  });
+  const expensiveUpstream = await startMockUpstream((record, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(openaiCompletion(record.body)));
+  });
+  const gw = await startGateway(
+    makeConfig('http://127.0.0.1:1', {
+      providers: [
+        {
+          name: 'expensive',
+          protocol: 'openai',
+          baseUrl: `${expensiveUpstream.url}/v1`,
+          models: { 'gpt-4o': 'gpt-4o' },
+          keys: [{ id: 'k-exp', token: 'tok-exp' }]
+        },
+        {
+          name: 'cheap',
+          protocol: 'openai',
+          baseUrl: `${cheapUpstream.url}/v1`,
+          models: { 'gpt-4o-mini': 'gpt-4o-mini' },
+          keys: [{ id: 'k-cheap', token: 'tok-cheap' }]
+        }
+      ]
+    })
+  );
+  try {
+    const models = await (await fetch(`${gw.url}/v1/models`)).json();
+    const ids = models.data.map((m) => m.id);
+    for (const alias of ['shunter/auto', 'shunter/cheap', 'shunter/best']) {
+      assert.ok(ids.includes(alias), `${alias} missing from /v1/models`);
+    }
+
+    const resp = await postJson(`${gw.url}/v1/chat/completions`, {
+      model: 'shunter/cheap',
+      messages: [{ role: 'user', content: 'hi' }]
+    });
+    assert.equal(resp.status, 200);
+    assert.equal(cheapUpstream.requests.length, 1);
+    assert.equal(expensiveUpstream.requests.length, 0);
+    assert.equal(resp.headers.get('x-shunter-policy'), 'economic');
+  } finally {
+    await gw.close();
+    await cheapUpstream.close();
+    await expensiveUpstream.close();
+  }
+});
+
+test('declaring virtualModels replaces the built-in triple', async () => {
+  const gw = await startGateway(makeVmodelConfig('http://127.0.0.1:1', 'http://127.0.0.1:1'));
+  try {
+    assert.deepEqual(
+      gw.gateway.config.virtualModels.map((v) => v.alias),
+      ['shunter/auto']
+    );
+  } finally {
+    await gw.close();
+  }
+});
+
+test('admin config PUT updates settings, merges objects, and rejects bad patches', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shunter-test-'));
+  const configPath = path.join(dir, 'config.json');
+  fs.writeFileSync(
+    configPath,
+    JSON.stringify(
+      makeConfig('http://127.0.0.1:1', {
+        auth: { adminToken: 'admin-secret' },
+        routing: { defaultPolicy: 'pinned', policies: { 'gpt-x': 'best' } }
+      }),
+      null,
+      2
+    )
+  );
+  const gateway = createGateway(JSON.parse(fs.readFileSync(configPath, 'utf8')), { configPath });
+  await new Promise((resolve) => gateway.server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${gateway.server.address().port}`;
+  const headers = { 'x-admin-token': 'admin-secret', 'content-type': 'application/json' };
+  const put = (body) =>
+    fetch(`${url}/admin/config`, { method: 'PUT', headers, body: JSON.stringify(body) });
+  try {
+    const okResp = await put({
+      evaluation: { enabled: true, maxTokens: 200, timeoutMs: 60000 },
+      routing: { defaultPolicy: 'economic' }
+    });
+    assert.equal(okResp.status, 200);
+    const okBody = await okResp.json();
+    assert.equal(okBody.evaluation.enabled, true);
+    assert.equal(okBody.evaluation.maxTokens, 200);
+    assert.equal(okBody.routing.defaultPolicy, 'economic');
+    // merge, not replace: per-alias policies survive
+    assert.equal(okBody.routing.policies['gpt-x'], 'best');
+    const onDisk = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    assert.equal(onDisk.evaluation.enabled, true);
+    assert.equal(onDisk.evaluation.maxTokens, 200);
+    assert.equal(onDisk.routing.defaultPolicy, 'economic');
+    assert.equal(onDisk.routing.policies['gpt-x'], 'best');
+    // hot-applied to the running gateway
+    assert.equal(gateway.config.evaluation.enabled, true);
+
+    // invalid values are rejected without touching the file
+    const bad = await put({ evaluation: { enabled: 'yes' } });
+    assert.equal(bad.status, 400);
+    assert.equal(JSON.parse(fs.readFileSync(configPath, 'utf8')).evaluation.enabled, true);
+
+    // unknown top-level keys are rejected
+    const unknown = await put({ providers: [] });
+    assert.equal(unknown.status, 400);
+    assert.equal(JSON.parse(fs.readFileSync(configPath, 'utf8')).providers.length, 1);
+
+    // empty patches are rejected
+    const empty = await put({});
+    assert.equal(empty.status, 400);
+  } finally {
+    await gateway.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

@@ -112,8 +112,10 @@
 </header>
 <nav>
   <button data-tab="overview" class="active">Overview</button>
+  <button data-tab="usage">Usage</button>
   <button data-tab="providers">Providers</button>
   <button data-tab="routing">Routing</button>
+  <button data-tab="settings">Settings</button>
 </nav>
 <main>
   <div id="error" class="error hidden"></div>
@@ -121,6 +123,17 @@
 
   <!-- ============ overview ============ -->
   <section id="tab-overview">
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Key state</h2>
+        <span class="muted">state / cooldown / in-flight from /admin/stats · accumulated usage from /admin/usage · balance only for DeepSeek</span>
+      </div>
+      <div id="keyStatus"><div class="empty">loading…</div></div>
+    </section>
+  </section>
+
+  <!-- ============ usage ============ -->
+  <section id="tab-usage" class="hidden">
     <section class="toolbar panel">
       <label>Range
         <select id="preset">
@@ -171,14 +184,6 @@
       <div class="panel"><h2>By provider</h2><div id="byProvider"><div class="empty">loading…</div></div></div>
       <div class="panel"><h2>By model</h2><div id="byModel"><div class="empty">loading…</div></div></div>
       <div class="panel"><h2>By key</h2><div id="byKey"><div class="empty">loading…</div></div></div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-head">
-        <h2>Key state</h2>
-        <span class="muted">state / cooldown / in-flight from /admin/stats · accumulated usage from /admin/usage · balance only for DeepSeek</span>
-      </div>
-      <div id="keyStatus"><div class="empty">loading…</div></div>
     </section>
   </section>
 
@@ -278,6 +283,40 @@
       <div id="previewResult"></div>
     </section>
   </section>
+
+  <!-- ============ settings ============ -->
+  <section id="tab-settings" class="hidden">
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Runtime settings</h2>
+        <span class="muted">saved to the config file and hot-applied · provider and key changes live in the Providers tab</span>
+      </div>
+      <form id="settingsForm" class="stack">
+        <label class="row"><input type="checkbox" id="sEvalEnabled"> Offline evaluation (<code>evaluation.enabled</code>) — allow <code>POST /admin/eval</code></label>
+        <div class="row">
+          <label>Evaluation max tokens <input id="sEvalMaxTokens" type="number" min="1" step="1" style="width:120px;"></label>
+          <label>Evaluation timeout (ms) <input id="sEvalTimeoutMs" type="number" min="1000" step="1000" style="width:140px;"></label>
+        </div>
+        <label>Default routing policy
+          <select id="sDefaultPolicy" style="width:280px;">
+            <option value="pinned">pinned (operator priority)</option>
+            <option value="economic">economic (cheapest)</option>
+            <option value="smart">smart (capability per dollar)</option>
+            <option value="best">best (top benchmark)</option>
+          </select>
+        </label>
+        <div class="row"><button type="submit" class="primary">Save settings</button></div>
+      </form>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Current configuration</h2>
+        <span class="muted">read-only summary; edit config.json for anything not exposed above</span>
+      </div>
+      <div id="settingsSummary"><div class="empty">loading…</div></div>
+    </section>
+  </section>
 </main>
 <script>
 (function () {
@@ -331,6 +370,8 @@
         if (tab.id.startsWith('tab-')) tab.classList.toggle('hidden', tab.id !== 'tab-' + button.dataset.tab);
       }
       if (button.dataset.tab === 'providers') loadProviders();
+      if (button.dataset.tab === 'usage') loadUsage();
+      if (button.dataset.tab === 'settings') loadSettings();
     });
   }
 
@@ -810,6 +851,93 @@
     host.appendChild(table);
   }
 
+  // ---------- settings ----------
+  async function loadSettings() {
+    try {
+      showError('');
+      const data = await api('/admin/config');
+      const raw = data.raw || {};
+      const evaluation = data.evaluation || raw.evaluation || {};
+      $('sEvalEnabled').checked = evaluation.enabled === true;
+      $('sEvalMaxTokens').value = evaluation.maxTokens ?? 500;
+      $('sEvalTimeoutMs').value = evaluation.timeoutMs ?? 120000;
+      const routing = data.routing || raw.routing || {};
+      $('sDefaultPolicy').value = routing.defaultPolicy || 'pinned';
+      renderSettingsSummary(data.path, raw, data.virtualModels || []);
+    } catch (err) {
+      showError(err.message);
+      $('settingsSummary').innerHTML = '';
+      $('settingsSummary').appendChild(
+        el('div', 'empty', 'config management requires starting with a config file (SHUNTER_CONFIG)')
+      );
+    }
+  }
+
+  function renderSettingsSummary(path, raw, virtualModels) {
+    const host = $('settingsSummary');
+    host.innerHTML = '';
+    const listen = raw.listen || {};
+    const auth = raw.auth || {};
+    const usage = raw.usage || {};
+    const probe = raw.probe || {};
+    const failover = raw.failover || {};
+    const affinity = raw.sessionAffinity || {};
+    const benchmarks = raw.benchmarks || {};
+    const rows = [
+      ['Config file', path || '—'],
+      ['Listen', (listen.host || '127.0.0.1') + ':' + (listen.port ?? 8787)],
+      ['Admin token', auth.adminToken ? 'configured' : 'not set (admin API open)'],
+      ['Client keys', Array.isArray(auth.clientKeys) && auth.clientKeys.length
+        ? auth.clientKeys.length + ' configured'
+        : 'not set (no client auth)'],
+      ['Usage tracking', usage.enabled === false
+        ? 'disabled'
+        : 'enabled · ' + (usage.file === undefined ? 'data/usage.jsonl' : usage.file || 'memory only')],
+      ['Health probe', probe.enabled === false
+        ? 'disabled'
+        : 'enabled · every ' + (probe.intervalMs ?? 300000) + 'ms'],
+      ['Failover attempts', String(failover.maxAttempts ?? 3)],
+      ['Session affinity', affinity.enabled === false
+        ? 'disabled'
+        : 'enabled · ttl ' + (affinity.ttlMs ?? 1800000) + 'ms'],
+      ['Benchmark sync', (benchmarks.syncIntervalMs || 0) > 0
+        ? 'every ' + benchmarks.syncIntervalMs + 'ms'
+        : 'off'],
+      ['Virtual models', virtualModels.map((v) => v.alias).join(', ') || 'none']
+    ];
+    const table = el('table', 'tbl');
+    const tbody = el('tbody');
+    for (const [label, value] of rows) {
+      const tr = el('tr');
+      tr.appendChild(el('td', null, label));
+      tr.appendChild(el('td', 'num', value));
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    host.appendChild(table);
+  }
+
+  async function saveSettings(event) {
+    event.preventDefault();
+    try {
+      showError('');
+      const evaluation = {
+        enabled: $('sEvalEnabled').checked,
+        maxTokens: Number($('sEvalMaxTokens').value) || 500,
+        timeoutMs: Number($('sEvalTimeoutMs').value) || 120000
+      };
+      await api('/admin/config', {
+        method: 'PUT',
+        body: { evaluation, routing: { defaultPolicy: $('sDefaultPolicy').value } }
+      });
+      showOk('Settings saved');
+      loadSettings();
+    } catch (err) {
+      showError(err.message);
+    }
+  }
+  $('settingsForm').addEventListener('submit', saveSettings);
+
   // ---------- global controls ----------
   function syncCustom() {
     $('customRange').classList.toggle('hidden', $('preset').value !== 'custom');
@@ -843,6 +971,7 @@
   $('refresh').addEventListener('click', () => {
     refreshAll();
     if (!$('tab-providers').classList.contains('hidden')) loadProviders();
+    if (!$('tab-settings').classList.contains('hidden')) loadSettings();
   });
 
   syncCustom();

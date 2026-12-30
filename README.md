@@ -14,6 +14,15 @@ Shunter exposes **one OpenAI/Anthropic-compatible endpoint** in front of every L
 
 It is the open-source, self-hosted answer to OpenRouter's auto-router: your keys, your data, your control, zero lock-in.
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/xtwyb/shunter/shunter/assets/demo.gif" width="900" alt="Shunter demo: task-aware routing, usage analytics and provider management" />
+</p>
+<p align="center">
+  <img src="https://raw.githubusercontent.com/xtwyb/shunter/shunter/assets/dashboard-overview.png" width="32%" alt="Overview: requests, error rate and routing destinations" />
+  <img src="https://raw.githubusercontent.com/xtwyb/shunter/shunter/assets/dashboard-usage.png" width="32%" alt="Usage: tokens, cache hit rate and per-provider breakdown" />
+  <img src="https://raw.githubusercontent.com/xtwyb/shunter/shunter/assets/dashboard-routing.png" width="32%" alt="Routing preview: per-candidate capability vs cost" />
+</p>
+
 ## Why Shunter
 
 | | Shunter | LiteLLM / New API | OpenRouter |
@@ -65,6 +74,20 @@ docker run -p 8787:8787 \
 ```
 
 `config.json` is mounted read-only (it holds secrets). Set `"usage": { "file": "/data/usage.jsonl" }` to persist usage in the volume.
+
+## Integrations
+
+Copy-paste guides live in [`examples/`](./examples/):
+
+| Client | Protocol | Model to request |
+| --- | --- | --- |
+| [Claude Code](./examples/claude-code/) | Anthropic | `shunter/auto` |
+| [Cursor](./examples/cursor/) | OpenAI | `shunter/auto` |
+| [OpenAI SDK](./examples/openai-sdk/) (Node & Python) | OpenAI | `shunter/auto` |
+| [LangChain](./examples/langchain/) | OpenAI | `shunter/auto` |
+| [Ollama as a local backend](./examples/ollama/) | OpenAI | `ollama/llama-local` |
+
+Any client that speaks OpenAI or Anthropic can point at `http://127.0.0.1:8787` with no SDK changes.
 
 ## Routing policies
 
@@ -190,6 +213,8 @@ Config is a single JSON file (`SHUNTER_CONFIG` or `--config`), with `${ENV_VAR}`
 Full annotated sample: [`config.example.json`](./config.example.json).
 
 ## Contributing
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for setup, tests, and PR expectations.
 
 - **Add a provider:** edit [`src/data/providers.js`](./src/data/providers.js) — a few lines of data, no routing logic. Preset snapshot tests in CI validate URL assembly and auth headers for every entry.
 - **Add a model's price/benchmark:** extend [`src/data/pricing.js`](./src/data/pricing.js) / [`src/data/benchmarks.js`](./src/data/benchmarks.js).

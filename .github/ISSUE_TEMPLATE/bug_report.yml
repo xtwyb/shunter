@@ -1,0 +1,71 @@
+name: Bug report
+description: Something behaves differently from what the docs say
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please remove API keys, tokens, internal hostnames, and prompt contents before submitting.
+  - type: input
+    id: version
+    attributes:
+      label: Shunter version
+      description: From package.json, or the image tag you run.
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Node version
+      placeholder: "v22.22.0"
+    validations:
+      required: false
+  - type: dropdown
+    id: protocol
+    attributes:
+      label: Client protocol
+      options:
+        - OpenAI (/v1/chat/completions)
+        - Anthropic (/v1/messages)
+        - Both / protocol translation
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model requested
+      description: The model field sent by the client.
+      placeholder: "shunter/auto"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs actual
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and response headers
+      description: Include x-shunter-* headers when available. Remove secrets.
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I removed API keys, tokens, and internal hostnames from this report.
+          required: true
+        - label: I searched existing issues before opening this one.
+          required: true

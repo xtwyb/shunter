@@ -14,6 +14,15 @@ Shunter 在你所有的 LLM 前面暴露**一个 OpenAI / Anthropic 兼容端点
 
 它是 OpenRouter auto-router 的开源、自托管答案：你的 Key、你的数据、你的控制权，零锁定。
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/xtwyb/shunter/shunter/assets/demo.gif" width="900" alt="Shunter 演示：任务感知路由、用量分析与供应商管理" />
+</p>
+<p align="center">
+  <img src="https://raw.githubusercontent.com/xtwyb/shunter/shunter/assets/dashboard-overview.png" width="32%" alt="总览：请求数、错误率与路由去向" />
+  <img src="https://raw.githubusercontent.com/xtwyb/shunter/shunter/assets/dashboard-usage.png" width="32%" alt="用量：Token、缓存命中率与分供应商统计" />
+  <img src="https://raw.githubusercontent.com/xtwyb/shunter/shunter/assets/dashboard-routing.png" width="32%" alt="路由预览：候选模型的能力与成本对比" />
+</p>
+
 ## 为什么选 Shunter
 
 | | Shunter | LiteLLM / New API | OpenRouter |
@@ -65,6 +74,20 @@ docker run -p 8787:8787 \
 ```
 
 `config.json` 以只读方式挂载（内含密钥）。将 `"usage": { "file": "/data/usage.jsonl" }` 写入配置即可把用量持久化到数据卷。
+
+## 接入示例
+
+可直接复制的接入指南在 [`examples/`](./examples/)：
+
+| 客户端 | 协议 | 请求的模型 |
+| --- | --- | --- |
+| [Claude Code](./examples/claude-code/) | Anthropic | `shunter/auto` |
+| [Cursor](./examples/cursor/) | OpenAI | `shunter/auto` |
+| [OpenAI SDK](./examples/openai-sdk/)（Node / Python） | OpenAI | `shunter/auto` |
+| [LangChain](./examples/langchain/) | OpenAI | `shunter/auto` |
+| [Ollama 作为本地后端](./examples/ollama/) | OpenAI | `ollama/llama-local` |
+
+任何兼容 OpenAI 或 Anthropic 的客户端都可以直接指向 `http://127.0.0.1:8787`，无需改 SDK。
 
 ## 路由策略
 
@@ -190,6 +213,8 @@ score = Σ (能力[信号] × 权重[信号]) / 混合_$每百万
 完整示例：[`config.example.json`](./config.example.json)。
 
 ## 参与贡献
+
+开发环境、测试和 PR 要求见 [CONTRIBUTING.md](./CONTRIBUTING.md)。
 
 - **加供应商：** 改 [`src/data/providers.js`](./src/data/providers.js)——几行数据，零路由逻辑。CI 预设快照测试自动校验每个条目的 URL 拼接与鉴权头。
 - **加模型价格/基准：** 扩展 [`src/data/pricing.js`](./src/data/pricing.js) / [`src/data/benchmarks.js`](./src/data/benchmarks.js)。

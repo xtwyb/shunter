@@ -1,0 +1,39 @@
+name: Feature request
+description: Propose a capability or a provider integration
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Describe the workload, not just the feature.
+      placeholder: "I route three teams through Shunter and need per-key spend ceilings."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How would you expect this to work in config and at the API level?
+    validations:
+      required: false
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+    validations:
+      required: false
+  - type: input
+    id: provider
+    attributes:
+      label: Provider or protocol involved
+      placeholder: "Anthropic-compatible endpoint, OpenAI SDK, …"
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and the roadmap before opening this.
+          required: true

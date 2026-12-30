@@ -38,13 +38,18 @@
     border-radius: 8px; padding: 7px 10px; font-size: 13px; outline: none;
   }
   input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  /* Keyboard focus ring: keep it for focus-visible only so mouse clicks stay clean. */
+  input:focus-visible, select:focus-visible, textarea:focus-visible,
+  button:focus-visible, a:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
   button { cursor: pointer; }
   button.primary { background: var(--accent); color: #08111c; border-color: var(--accent); font-weight: 600; }
   button.danger { color: #ffb4ae; border-color: rgba(244, 112, 103, .5); }
   button:disabled { opacity: .5; cursor: default; }
   #adminToken { width: 260px; }
-  nav { display: flex; gap: 4px; padding: 12px 24px 0; }
-  nav button { background: none; border: none; color: var(--muted); font-size: 14px; padding: 8px 12px; border-radius: 8px 8px 0 0; }
+  nav { display: flex; gap: 4px; padding: 12px 24px 0; overflow-x: auto; scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+  nav button { flex: 0 0 auto; background: none; border: none; color: var(--muted); font-size: 14px; padding: 8px 12px; border-radius: 8px 8px 0 0; white-space: nowrap; }
   nav button.active { color: var(--text); background: var(--panel); border: 1px solid var(--border); border-bottom-color: var(--panel); }
   main { padding: 16px 24px 48px; max-width: 1280px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
   .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
@@ -61,6 +66,10 @@
   .card.input .value { color: var(--in); }
   .card.output .value { color: var(--out); }
   .card.cache .value { color: #d2a8ff; }
+  /* Semantic health colors for the error-rate card. */
+  .card .value.good { color: var(--out); }
+  .card .value.warn { color: #e3b341; }
+  .card .value.bad { color: var(--danger); }
   .panel-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
   h2 { font-size: 15px; margin: 0; font-weight: 600; }
   h3 { font-size: 14px; margin: 0 0 8px; font-weight: 600; }
@@ -81,6 +90,9 @@
   .empty { color: var(--muted); padding: 24px 0; text-align: center; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
   .grid h2 { margin-bottom: 10px; }
+  /* Wide tables scroll inside their panel instead of breaking the layout. */
+  .scroll-x { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .scroll-x .tbl { min-width: 520px; }
   .tbl { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   .tbl th, .tbl td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); font-size: 13px; }
   .tbl th { color: var(--muted); font-weight: 500; font-size: 12px; }
@@ -97,8 +109,13 @@
   .kv { display: grid; grid-template-columns: 150px 1fr; gap: 4px 10px; font-size: 13px; }
   .kv .k { color: var(--muted); }
   @media (max-width: 720px) {
-    header { flex-direction: column; align-items: stretch; }
+    header { flex-direction: column; align-items: stretch; padding: 12px; }
     #adminToken { width: 100%; }
+    main { padding: 16px 12px 40px; }
+    nav { padding: 10px 12px 0; }
+    .panel { padding: 12px; }
+    .grid { grid-template-columns: 1fr; }
+    .cards { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -129,19 +146,21 @@
       <div class="card"><div class="label">Failovers</div><div class="value" id="oFailovers">–</div><div class="hint">requests that survived a retry</div></div>
       <div class="card"><div class="label">Upstream attempts</div><div class="value" id="oAttempts">–</div><div class="hint" id="oAttemptsHint"></div></div>
     </section>
-    <section class="panel">
-      <div class="panel-head">
-        <h2>Key state</h2>
-        <span class="muted">state / cooldown / in-flight from /admin/stats · accumulated usage from /admin/usage · balance only for DeepSeek</span>
+    <section class="grid">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Key state</h2>
+          <span class="muted">state / cooldown / in-flight from /admin/stats · accumulated usage from /admin/usage · balance only for DeepSeek</span>
+        </div>
+        <div id="keyStatus" class="scroll-x"><div class="empty">loading…</div></div>
       </div>
-      <div id="keyStatus"><div class="empty">loading…</div></div>
-    </section>
-    <section class="panel">
-      <div class="panel-head">
-        <h2>Routing destinations</h2>
-        <span class="muted">client alias → concrete provider/model, from /admin/usage</span>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Routing destinations</h2>
+          <span class="muted">client alias → concrete provider/model, from /admin/usage</span>
+        </div>
+        <div id="routeDestinations" class="scroll-x"><div class="empty">loading…</div></div>
       </div>
-      <div id="routeDestinations"><div class="empty">loading…</div></div>
     </section>
   </section>
 
@@ -194,9 +213,9 @@
     </section>
 
     <section class="grid">
-      <div class="panel"><h2>By provider</h2><div id="byProvider"><div class="empty">loading…</div></div></div>
-      <div class="panel"><h2>By model</h2><div id="byModel"><div class="empty">loading…</div></div></div>
-      <div class="panel"><h2>By key</h2><div id="byKey"><div class="empty">loading…</div></div></div>
+      <div class="panel"><h2>By provider</h2><div id="byProvider" class="scroll-x"><div class="empty">loading…</div></div></div>
+      <div class="panel"><h2>By model</h2><div id="byModel" class="scroll-x"><div class="empty">loading…</div></div></div>
+      <div class="panel"><h2>By key</h2><div id="byKey" class="scroll-x"><div class="empty">loading…</div></div></div>
     </section>
   </section>
 
@@ -252,7 +271,7 @@
         <h2>Providers</h2>
         <span class="muted">stored in the config file · tokens are masked and never leave the server</span>
       </div>
-      <div id="providerList"><div class="empty">loading…</div></div>
+      <div id="providerList" class="scroll-x"><div class="empty">loading…</div></div>
     </section>
 
     <section class="panel">
@@ -260,7 +279,7 @@
         <h2>Virtual models</h2>
         <span class="muted">stable aliases the gateway routes to the best-fit real model per request</span>
       </div>
-      <div id="vmodelList"><div class="empty">loading…</div></div>
+      <div id="vmodelList" class="scroll-x"><div class="empty">loading…</div></div>
       <p class="muted">Edit virtual models and routing policies in the Routing tab, or in the config file (see README).</p>
     </section>
 
@@ -269,7 +288,7 @@
         <h2>Provider keys</h2>
         <span class="muted">delete a single key without editing the whole provider · tokens are masked</span>
       </div>
-      <div id="keyList"><div class="empty">loading…</div></div>
+      <div id="keyList" class="scroll-x"><div class="empty">loading…</div></div>
     </section>
   </section>
 
@@ -301,7 +320,7 @@
         </label>
         <div class="row"><button type="submit" class="primary">Preview routing</button></div>
       </form>
-      <div id="previewResult"></div>
+      <div id="previewResult" class="scroll-x"></div>
     </section>
 
     <section class="panel">
@@ -332,7 +351,7 @@
           <button type="button" id="vReset">Clear form</button>
         </div>
       </form>
-      <div id="vmodelEditorList"></div>
+      <div id="vmodelEditorList" class="scroll-x"></div>
     </section>
   </section>
 
@@ -524,7 +543,10 @@
     const errorRate = finished ? failures / finished : 0;
     $('oRequests').textContent = fmt(requests);
     $('oSuccess').textContent = fmt(successes) + ' successful attempts';
-    $('oErrorRate').textContent = (errorRate * 100).toFixed(1) + '%';
+    const errorEl = $('oErrorRate');
+    errorEl.textContent = (errorRate * 100).toFixed(1) + '%';
+    errorEl.className =
+      'value ' + (finished === 0 ? '' : errorRate >= 0.05 ? 'bad' : errorRate > 0 ? 'warn' : 'good');
     $('oFailures').textContent = fmt(failures) + ' failed attempts';
     $('oFailovers').textContent = fmt(failovers);
     $('oAttempts').textContent = fmt(attempts);
